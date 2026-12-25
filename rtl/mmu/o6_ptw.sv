@@ -172,7 +172,7 @@ module o6_ptw
     return (pa >= {16'b0, DRAM_BASE[39:0]}) && (pa < {16'b0, DRAM_BASE[39:0]} + 56'h8000_0000);
   endfunction
 
-  // 结束一次遍历 (填故障项 / 普通项) 的公共写法
+  // 结束一次遍历 (填故障项 / 普通项) 的公共写法。叶子之后才出错时 pm 仍给叶子的权限 (使用处先查它)，没走到叶子时 pm = 0
   task automatic fin(input logic [1:0] f, input logic [2:0] l, input logic n, input logic [43:0] p, input logic [7:0] pm,
                      input logic [1:0] pb, input logic [3:0] gp, input logic [56:0] g, input logic gi);
     r_fault <= f; r_lvl <= l; r_nap <= n; r_ppn <= p; r_perm <= pm; r_pbmt <= pb;
@@ -224,7 +224,7 @@ module o6_ptw
           else if (!mem_ok(a) || !pmp_ok) begin
             // PTE (含 G-stage PTE) 读取访问错误
             fin(2'd2, (ph && gfin) ? ((prank(glvl, 1'b0) < prank(vs_lvl, vs_nap)) ? glvl : vs_lvl) : lvl,
-                1'b0, '0, '0, '0, '0, '0, 1'b0);
+                1'b0, '0, (ph && gfin) ? vs_perm : '0, '0, 4'hF, '0, 1'b0);
           end else if (mem_gnt_i) st <= P_WAIT;
         end
         P_WAIT: begin
@@ -253,7 +253,7 @@ module o6_ptw
                 if (nbad || sp_mis(pp, lvl)) begin
                   fin(2'd1, lvl, 1'b0, '0, '0, '0, '0, '0, 1'b0);        // 超页未对齐 / NAPOT 编码不支持
                 end else if (!gon) begin
-                  if (pp[43:PA_W-12] != '0) fin(2'd2, lvl, 1'b0, '0, '0, '0, '0, '0, 1'b0);   // 物理地址超出实现宽度
+                  if (pp[43:PA_W-12] != '0) fin(2'd2, lvl, 1'b0, '0, pte[7:0], '0, 4'hF, '0, 1'b0);   // 物理地址超出实现宽度
                   else                       fin(2'd0, lvl, n, pp, pte[7:0], pb, 4'hF, '0, 1'b0);
                 end else begin
                   // 两级：VS 叶子 -> 最终 GPA (按 VS 页级拼 VA 低位) 再过 G-stage
@@ -267,7 +267,7 @@ module o6_ptw
                   a  <= {hgppn_i, 12'b0} + {45'b0, gidx(g, glvl0, 1'b1)} * 56'd8;
                   if (!gpa_ok(g, hgmode_i))
                     fin(2'd3, (prank(lvl, n) < prank((hgmode_i == 4'd8) ? 3'd3 : 3'd4, 1'b0)) ? lvl : ((hgmode_i == 4'd8) ? 3'd3 : 3'd4),
-                        1'b0, '0, '0, '0, '0, g[58:2], 1'b0);
+                        1'b0, '0, pte[7:0], '0, '0, g[58:2], 1'b0);
                   else
                     st <= P_REQ;
                 end
@@ -294,7 +294,7 @@ module o6_ptw
               nbad = n && (glvl != 3'd0 || pte[13:10] != 4'b1000);
               if (bad || (!leaf && glvl == 3'd0) ||
                   (leaf && (nbad || !u || sp_mis(pp, glvl) || !ad || (!gfin && !r)))) begin
-                fin(2'd3, fl, 1'b0, '0, '0, '0, '0, gfin ? ga[58:2] : {1'b0, sa[55:0]} >> 2, !gfin);
+                fin(2'd3, fl, 1'b0, '0, gfin ? vs_perm : '0, '0, '0, gfin ? ga[58:2] : {1'b0, sa[55:0]} >> 2, !gfin);
               end else if (!leaf) begin
                 glvl <= glvl - 1'b1;
                 a    <= {pp, 12'b0} + {45'b0, gidx(ga, glvl - 1'b1, 1'b0)} * 56'd8;
@@ -314,7 +314,7 @@ module o6_ptw
                 bxf = ((({3'b0, pp} & ~gm) >> (PA_W - 12)) != '0);
                 bxv = (hp[46:PA_W-12] != '0) && !bxf;
                 if (bxf || (bxv && (!gfin || cl != 3'd4))) begin
-                  fin(2'd2, fl, 1'b0, '0, '0, '0, '0, '0, 1'b0);       // 物理地址超出实现宽度
+                  fin(2'd2, fl, 1'b0, '0, gfin ? vs_perm : '0, '0, 4'hF, '0, 1'b0);       // 物理地址超出实现宽度
                 end else if (!gfin) begin
                   // VS PTE 的物理地址到了：回 S1 读它
                   ph <= 1'b0;

@@ -18,7 +18,7 @@
 //   每级空项随机建下级表 / 超页叶子 (偶尔未对齐) / 4K 叶子；G 叶子属性随机 (U = 0、A = 0、D = 0、W 无 R、只 X、无 W、无 X、
 //   无效、保留位、PBMT、坏 N)。参考遍历按 Spike (docs/15 §6)：VS PTE 地址先过 G-stage (隐式：要 R，失败 -> guest page fault、
 //   GPA = PTE GPA)，最终 GPA 再过 G-stage；合并项页级取较小者。核对 PTW 填写与查找的 {故障 (含 3 = guest page fault), 级,
-//   PA, VS 权限, G 级 {D, X, W, R}, GPA, 隐式标记}
+//   PA, VS 权限 (到了叶子之后才出错的故障项也核对), G 级 {D, X, W, R}, GPA, 隐式标记}
 // 存储口：同 LSU (ptw_own)：一次只有一个读在途，回来之前不再给 gnt；数据可能在 PTW 已放弃后才回 (必须被丢掉)
 //   +cycles=N (默认 100000)
 //==============================================================================
@@ -432,10 +432,10 @@ module tb_mmu;
         // 合并页级 = 两级较小者 (故障项同理)
         if (prank(g.lvl, (g.f == 0) ? g.nap : 1'b0) < prank(lvl, (g.f == 0) ? n : 1'b0)) begin r.lvl = g.lvl; r.nap = (g.f == 0) ? g.nap : 0; end
         else begin r.lvl = lvl; r.nap = (g.f == 0) ? n : 0; end
-        r.gpa = fg;
+        r.gpa = fg; r.perm = p[7:0];                    // 故障项也带 VS 叶子的权限 (使用处先查它)
         if (g.f == 0 && g.pa[58:PA_W] != 0 && (g.bxf || r.lvl != 4)) g.f = 2;   // PA 超宽 (合并 4 级由查找时按 VA 判)
         if (g.f != 0) begin r.flt = g.f; if (g.f == 2) r.gpa = 0; return r; end
-        r.ppn = 44'(g.pa >> 12); r.perm = p[7:0]; r.pbmt = pb; r.gp = g.gp;
+        r.ppn = 44'(g.pa >> 12); r.pbmt = pb; r.gp = g.gp;
         return r;
       end
       lvl--;
@@ -471,7 +471,7 @@ module tb_mmu;
       if (leaf) begin
         if ((p[53:10] & ((44'd1 << (9 * lvl)) - 44'd1)) != 0 || (n && (lvl != 0 || p[13:10] != 4'b1000)))
           begin r = '{1, lvl, n, p[53:10], 0, pb}; return r; end
-        if (p[53:10+PA_W-12] != 0) begin r = '{2, lvl, n, p[53:10], 0, pb}; return r; end
+        if (p[53:10+PA_W-12] != 0) begin r = '{2, lvl, n, p[53:10], p[7:0], pb}; return r; end
         r = '{0, lvl, n, p[53:10], p[7:0], pb}; return r;
       end
       lvl--;
@@ -605,7 +605,8 @@ module tb_mmu;
       if (ffault != 2'(r.flt) || flvl != 3'(r.lvl) ||
           (r.flt == 0 && (fppn !== r.ppn[PA_W-13:0] || fperm !== r.perm || fnap !== r.nap || fpbmt !== r.pbmt ||
                           (two && (fgperm !== r.gp || fgpa !== r.gpa[58:2])))) ||
-          (r.flt == 3 && (fgimp !== r.gimp || fgpa !== r.gpa[58:2])))
+          (r.flt == 3 && (fgimp !== r.gimp || fgpa !== r.gpa[58:2])) ||
+          (r.flt >= 2 && (!two || vson) && fperm !== r.perm))
         err($sformatf("填写 VPN %h (vam %0d 两级 %0d/%0d g%0d)：故障 %0d 级 %0d nap %0d ppn %h 权限 %h pbmt %0d gp %h gpa %h imp %0d；参考 %0d %0d %0d %h %h %0d %h %h %0d",
                       fvpn, vam, two, vson, gmode, ffault, flvl, fnap, fppn, fperm, fpbmt, fgperm, fgpa, fgimp,
                       r.flt, r.lvl, r.nap, r.ppn[PA_W-13:0], r.perm, r.pbmt, r.gp, r.gpa[58:2], r.gimp));

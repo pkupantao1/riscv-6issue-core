@@ -643,13 +643,13 @@ module o6_frontend
       else if (!cn_i && pc0[63:VA_W] != '0)               begin f0_fflt = 1'b1; f0_cause = EXC_INST_GPAGE; f0_gx = {7'b0, pc0[58:2]}; end
       else if (!(ut_v && ut_xv == xv_i && ut_vpn == pc0[VA_W-1:12])) f0_umiss = 1'b1;
       else if (ut_fault == 2'd1)                          begin f0_fflt = 1'b1; f0_cause = EXC_INST_PAGE; end
+      else if (cn_i && pm[0] && (!pm[3] || !pm[6] || (priv_i == 2'b00 && !pm[4]) || (priv_i == 2'b01 && pm[4])))
+        begin f0_fflt = 1'b1; f0_cause = EXC_INST_PAGE; end
       else if (ut_fault == 2'd2)                          begin f0_fflt = 1'b1; f0_cause = EXC_INST_ACCESS; end
       else if (ut_fault == 2'd3) begin
         f0_fflt = 1'b1; f0_cause = EXC_INST_GPAGE;
         if (ut_gimp) f0_gx = {1'b1, 6'b0, ut_gpa};
       end
-      else if (cn_i && (!pm[3] || !pm[6] || (priv_i == 2'b00 && !pm[4]) || (priv_i == 2'b01 && pm[4])))
-        begin f0_fflt = 1'b1; f0_cause = EXC_INST_PAGE; end
       else if (!ut_gxp)                                   begin f0_fflt = 1'b1; f0_cause = EXC_INST_GPAGE; end   // G-stage 不可执行
       else if (!(ut_xok || (dbg_mode_i && ut_pg0)))         f0_fflt = 1'b1;
     end else if (!exec_ok(pc0)) f0_fflt = 1'b1;

@@ -734,13 +734,12 @@ module o6_lsu
           end
           else if (!dtlb_hit[k])              p.tlbmiss = 1'b1;
           else if (dtlb_fault[k] == 2'd1)     pf = 1'b1;
-          else if (dtlb_fault[k] == 2'd2)     af = 1'b1;
-          else if (dtlb_fault[k] == 2'd3) begin
-            gf = 1'b1;
+          else begin
+            if (dtlb_fault[k] == 2'd2)        af = 1'b1;
+            if (dtlb_fault[k] == 2'd3)        gf = 1'b1;
             if (dtlb_gimp[k]) gx = {1'b1, 6'b0, dtlb_gpa[k]};  // VS PTE 地址的 G-stage 翻译出错：完整 PTE GPA
-          end else begin
-            // 一级权限位 {D, A, G, U, X, W, R, V} (vsatp = Bare 时不查)
-            if (cx.cn) begin
+            // 一级权限位 {D, A, G, U, X, W, R, V} (vsatp = Bare 时不查；故障项 V = 0：没走到叶子，不查)
+            if (cx.cn && pm8[0]) begin
               if (cx.priv == 2'b00 && !pm8[4])              pf = 1'b1;   // U 访问非 U 页
               if (cx.priv == 2'b01 && pm8[4] && !cx.sum)    pf = 1'b1;   // S 访问 U 页且 SUM=0
               if (!pm8[6])                                  pf = 1'b1;   // A=0 (Svade)
@@ -1803,12 +1802,11 @@ module o6_lsu
       else if (!dctx_i.cn && vt_va[63:VA_W] != '0) begin vm_gf = 1'b1; vm_gx = {7'b0, vt_va[58:2]}; end
       else if (!dtlb_hit[LSU_NP])               vm_tmiss = 1'b1;
       else if (dtlb_fault[LSU_NP] == 2'd1)      vm_pf = 1'b1;
-      else if (dtlb_fault[LSU_NP] == 2'd2)      vm_af = 1'b1;
-      else if (dtlb_fault[LSU_NP] == 2'd3) begin
-        vm_gf = 1'b1;
+      else begin
+        if (dtlb_fault[LSU_NP] == 2'd2)         vm_af = 1'b1;
+        if (dtlb_fault[LSU_NP] == 2'd3)         vm_gf = 1'b1;
         if (dtlb_gimp[LSU_NP]) vm_gx = {1'b1, 6'b0, dtlb_gpa[LSU_NP]};
-      end else begin
-        if (dctx_i.cn) begin
+        if (dctx_i.cn && pm8[0]) begin
           if (dctx_i.priv == 2'b00 && !pm8[4])      vm_pf = 1'b1;
           if (dctx_i.priv == 2'b01 && pm8[4] && !dctx_i.sum) vm_pf = 1'b1;
           if (!pm8[6])                              vm_pf = 1'b1;
