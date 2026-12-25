@@ -9,7 +9,7 @@
 //     AMO 的旧值必须等于 golden；不给与 SQ 里的 store 同双字的 load (LSU 本来会从 SQ 转发)
 //   store 预取：随机地址
 //   L2：请求按到达顺序处理 (写回立即写 backing；读在请求时取快照)，随机延迟、乱序返回
-//   fence.i：周期性停发、清空后 flush_req 到 flush_done，之后 backing 必须逐字节等于 golden (所有脏行都写回了)
+//   fence.i：周期性停发 store、排空后 flush_req 到 flush_done (load / 预取照发)，之后 backing 必须逐字节等于 golden (所有脏行都写回了)
 // 地址：3 个组 x 40 个标签 (> 32 路，M1)，替换 / 脏写回频繁
 //   +cycles=N (默认 100000)
 //==============================================================================
@@ -18,7 +18,7 @@ module tb_dcache;
   import o6_pkg::*;
   localparam int NLD = N_LDP, NM = DC_NMSHR, NT = 40;
   localparam logic [PA_W-1:0] BASE = PA_W'(64'h8000_0000);
-  localparam int SETS[3] = '{5, 6, 7};
+  localparam int SETS[3] = '{0, 4, 7};     // 组 0：fence.i 最先扫描；组 4 与它同行组
 
   logic clk = 0, rst_n = 0;
   always #5 clk = ~clk;
@@ -102,7 +102,7 @@ module tb_dcache;
   // L2 读请求
   typedef struct { int id; logic [CL_W-1:0] d; int t; } rd_t;
   rd_t rq[$];
-  bit  quiet;                         // fence.i 前停发
+  bit  quiet;                         // fence.i 期间不发新的 store
   logic [2:0] s_st_q = '0;
   int smiss_n = 0;
 
@@ -151,12 +151,22 @@ module tb_dcache;
     for (int i = 0; i < ncyc; i++) begin
       @(negedge clk);
       step();
-      if (i % 6000 == 5999) do_flush();
+      if (i % 2000 == 1999) do_flush();
     end
     do_flush();
     if (errs == 0) $display("=== UNIT PASS === dcache %0d 拍", ncyc);
     else           $display("=== UNIT FAIL === dcache 错误 %0d", errs);
     $finish;
+  end
+
+  // SQ 头的请求在时钟沿之后才换：快路径 (st_fast) 的 done 是组合的，done 那拍的沿才写 bank
+  always @(posedge clk) begin
+    #1;
+    st_req = sq.size() > 0;
+    if (sq.size() > 0) begin
+      st_paddr = sq[0].a; st_data = sq[0].d; st_mask = sq[0].m; st_amo = sq[0].amo; st_op = sq[0].op; st_size = sq[0].sz;
+    end
+    st_next = sq.size() > 1 ? sq[1].a : sq.size() > 0 ? sq[0].a : '0;
   end
 
   task automatic step();
@@ -250,13 +260,13 @@ module tb_dcache;
     for (int k = 0; k < NLD; k++) begin
       ld_req[k] = 0;
       ld_wide[k] = $urandom_range(99) < 30;
-      if (k == 0 && !quiet && sq.size() > 0 && !sq[0].amo && dut.s_st == 3'd0 && $urandom_range(99) < 40) begin
+      if (k == 0 && sq.size() > 0 && !sq[0].amo && dut.s_st == 3'd0 && $urandom_range(99) < 40) begin
         logic [PA_W-1:0] a;
         a = {sq[0].a[PA_W-1:6], 3'(sq[0].a[5:3] + 3'd1), 3'b000};
         if (!sq_conflict(a)) begin ld_req[k] = 1; ld_addr[k] = a; end
       end
       if (!ld_req[k] && rpq.size() > 0 && !sq_conflict(rpq[0])) begin ld_req[k] = 1; ld_addr[k] = rpq.pop_front(); end
-      else if (!ld_req[k] && !quiet && $urandom_range(99) < (burst ? 90 : 40)) begin
+      else if (!ld_req[k] && $urandom_range(99) < (burst ? 90 : 40)) begin
         logic [PA_W-1:0] a;
         a = rand_addr(3);
         if (!sq_conflict(a)) begin ld_req[k] = 1; ld_addr[k] = a; end
@@ -287,13 +297,8 @@ module tb_dcache;
         if (!c) sq.push_back(s);
       end
     end
-    st_req = sq.size() > 0;
-    if (sq.size() > 0) begin
-      st_paddr = sq[0].a; st_data = sq[0].d; st_mask = sq[0].m; st_amo = sq[0].amo; st_op = sq[0].op; st_size = sq[0].sz;
-    end
-    st_next = sq.size() > 1 ? sq[1].a : sq.size() > 0 ? sq[0].a : '0;
     // ---- 预取 ----
-    pf_req = !quiet && $urandom_range(99) < (burst ? 40 : 10);
+    pf_req = $urandom_range(99) < (burst ? 40 : 10);
     pf_paddr = rand_addr(3);
     // ---- L2：请求 ----
     mreq_rdy = $urandom_range(99) < 80;
@@ -329,24 +334,15 @@ module tb_dcache;
     end
   endtask
 
-  // fence.i：停发、等清空、flush 到 done，然后逐字节比 backing 与 golden
+  // fence.i：与核内一致，只等 store 排空，load / 预取照发 (写回开始时可能有回填)；flush 到 done，然后逐字节比 backing 与 golden
   task automatic do_flush();
     int n;
     quiet = 1;
     n = 0;
-    while ((sq.size() > 0 || rq.size() > 0 || ld_req != 0 || dut.f_st != 0 ||
-            p1[0].v || p1[1].v || p1[2].v || p2[0].v || p2[1].v || p2[2].v ||
-            wq.size() > 0 || rpq.size() > 0) && n < 20000) begin
-      @(negedge clk); step(); n++;
-    end
-    begin   // 预取的 MSHR 也要等回填完
-      bit busy;
-      busy = 1;
-      while (busy && n < 40000) begin
-        busy = rq.size() > 0 || dut.f_st != 0;
-        for (int i = 0; i < NM; i++) if (dut.m_st[i] != 0) busy = 1;
-        if (busy) begin @(negedge clk); step(); n++; end
-      end
+    while (sq.size() > 0 && n < 20000) begin @(negedge clk); step(); n++; end
+    if ($urandom_range(1)) begin   // 一半的情况在 L2 返回一行的下一拍拉 flush_req：正好是回填要开始的那拍
+      while (!mresp_v && n < 40000) begin @(negedge clk); step(); n++; end
+      @(negedge clk); step();
     end
     flush_req = 1;
     n = 0;

@@ -988,9 +988,9 @@ module o6_dcache
         default: s_st <= S_IDLE;
       endcase
 
-      // ---- fence.i 全量写回
+      // ---- fence.i 全量写回 (有行等着回填时先回填：同拍开始的话 F_WR 占着 bank，X_RD 读不到，写回的是别的行的数据)
       unique case (x_st)
-        X_IDLE: if (flush_req_i && f_st == F_IDLE && s_st == S_IDLE && !wb_v) begin
+        X_IDLE: if (flush_req_i && f_st == F_IDLE && !fill_want && s_st == S_IDLE && !wb_v) begin
           x_st <= X_SCAN; x_set <= '0; x_way <= '0;
         end
         X_SCAN: begin
