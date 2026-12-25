@@ -48,6 +48,7 @@ module o6_icache
   st_e             st;
   logic [PA_W-1:0] a_q;        // 在途请求地址
   logic            dead;       // 在途请求已被 kill
+  logic            stale;      // 缺失在途时来过 fence.i：下游可能在 D$ 写回之前就读了这行，回填后不置有效
   logic [WB-1:0]   vway;
   logic [511:0]    line;
 
@@ -130,7 +131,7 @@ module o6_icache
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
-      st <= I_IDLE; dead <= 1'b0;
+      st <= I_IDLE; dead <= 1'b0; stale <= 1'b0;
       for (int s = 0; s < NSET; s++) begin valid[s] <= '0; plru[s] <= '0; end
     end else begin
       if (kill_i) dead <= 1'b1;
@@ -142,7 +143,7 @@ module o6_icache
             if (take) begin a_q <= req_addr_i; dead <= 1'b0; end
             else st <= I_IDLE;
           end else begin
-            st <= I_MREQ;
+            st <= I_MREQ; stale <= 1'b0;
           end
         end
         I_MREQ:  if (mem_req_ready_i) st <= I_MWAIT;
@@ -158,13 +159,16 @@ module o6_icache
         end
         I_FILL1: begin
           tag[a_q[11:6]][vway]   <= a_q[PA_W-1:12];
-          valid[a_q[11:6]][vway] <= 1'b1;
+          valid[a_q[11:6]][vway] <= !stale;   // 仍有人等 (未 kill)：重读不命中，再取一次
           st <= dead ? I_IDLE : I_REREAD;
         end
         I_REREAD: st <= I_LOOK;
         default: st <= I_IDLE;
       endcase
-      if (inval_i) for (int s = 0; s < NSET; s++) valid[s] <= '0;
+      if (inval_i) begin
+        stale <= 1'b1;
+        for (int s = 0; s < NSET; s++) valid[s] <= '0;
+      end
     end
   end
 endmodule
