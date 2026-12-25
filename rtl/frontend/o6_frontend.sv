@@ -1485,8 +1485,8 @@ module o6_frontend
     if (f3_fire || !f3_v) begin
       f3_pc <= f2_pc; f3_flt <= f2_flt; f3_cause <= f2_cause; f3_gx <= f2_gx;
     end
-    // F3 交出取指异常后停取 (f0_stop) 直到重定向：在途的取指异常只有一个，GPA 锁一份给提交级
-    if (f3_fire && f3_flt) fgx_q <= f3_gx;
+    // F3 交出取指异常后停取 (f0_stop) 直到重定向。已在 F0 - F2 的更年轻的块也可能带异常：GPA 只锁第一个的，给提交级
+    if (f3_fire && f3_flt && !f0_stop) fgx_q <= f3_gx;
     if (f3_fire || !f3_v) begin
       f3_ubhit <= f2_ubhit; f3_ubslot <= f2_ubslot; f3_npc <= f2_npc;
       f3_rtos <= f2_rtos; f3_ralloc <= f2_ralloc; f3_rcnt <= f2_rcnt; f3_rprev <= f2_rprev; f3_ppush <= f2_ppush; f3_ppop <= f2_ppop;
