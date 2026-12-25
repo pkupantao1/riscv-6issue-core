@@ -224,7 +224,8 @@ module o6_rob
     vreach_o   = 1'b0;
     vreach_rob_o = '{flag: head_flag, row: head_row, col: head_col};
     vcm_o      = '0;
-    go         = !ev_block_i && !take_irq && !flush_i;
+    // 有中断待响应而异步向量 load 还没做完时停止提交：否则后面的 load 不断进队，vtrap_blk_i 一直为 1，中断进不来
+    go         = !ev_block_i && !take_irq && !flush_i && !(irq_pending_i && vtrap_blk_i);
     for (int c = 0; c < W; c++) begin
       if (go && c >= head_col) begin
         if (!hvld[c]) begin
