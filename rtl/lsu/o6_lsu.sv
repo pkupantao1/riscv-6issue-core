@@ -1489,6 +1489,7 @@ module o6_lsu
   typedef enum logic [2:0] {H_IDLE, H_MMIO_RD, H_MMIO_WAIT, H_AMO, H_AMO_WAIT} hst_e;
   logic ptw_own;          // PTW 正占用 D$ store 口
   logic drain_own;        // 排空正占用 D$ store 口 (可缓存 store 已发出、等 done)
+  logic mmst_own;         // MMIO store 已发出、等 ack
   hst_e            hst;
   logic [LQ_W-1:0] h_lqi;
   logic            lr_valid;
@@ -1550,7 +1551,8 @@ module o6_lsu
 
   // 排空 FSM、AMO、PTW 共用 D$ store 口 (请求必须保持到 done，所以开始后锁定占用者)
   logic drain_go, drain_mmio;
-  wire  port_free = !ptw_own && !drain_own && (hst == H_IDLE) && !vm_own;
+  // MMIO store 等 ack 时也不让 PTW 抢口：抢了 mmio_req_o 就撤掉、ack 丢失，遍历结束后同一条 store 再发一次，设备被写多次
+  wire  port_free = !ptw_own && !drain_own && !mmst_own && (hst == H_IDLE) && !vm_own;
   // D$ 在 store 完成的下一拍按预查的下一条 store 直接动作，所以那一拍 PTW 不抢口 (只晚一两拍)
   logic dc_done_q;
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -1727,6 +1729,9 @@ module o6_lsu
   always_ff @(posedge clk_i)
     if (rst_ni && dc_st_req_o && !(ptw_own || ptw_take) && !vm_own)
       assert (dc_st_paddr_o == sqh.paddr) else $error("lsu: SQ 头地址副本与实际不符");
+  // 设备在请求的第一拍就执行，所以 MMIO store 发出后必须保持到 ack，不能撤掉再发
+  always_ff @(posedge clk_i)
+    if (rst_ni && mmst_own) assert (drain_go && drain_mmio) else $error("lsu: MMIO store 没有保持到 ack");
   // ptw_sel 但被 start_amo 挡住的那拍，原写法会落到"排空普通 store"分支：那时头是 AMO，那个分支本就不成立
   always_ff @(posedge clk_i)
     if (rst_ni && (hst == H_IDLE) && !vm_own && !ptw_own && ptw_sel && !ptw_take)
@@ -1736,6 +1741,7 @@ module o6_lsu
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       hst <= H_IDLE; amo_res_v <= 1'b0; lr_valid <= 1'b0; ptw_own <= 1'b0; drain_own <= 1'b0;
+      mmst_own <= 1'b0;
     end else begin
       if (lr_clear_i) lr_valid <= 1'b0;
       // D$ 口占用者
@@ -1743,6 +1749,7 @@ module o6_lsu
       else if (ptw_own && dc_st_done_i)  ptw_own <= 1'b0;
       if (drain_go && !drain_mmio && !dc_st_done_i) drain_own <= 1'b1;
       else if (drain_own && dc_st_done_i)           drain_own <= 1'b0;
+      mmst_own <= drain_go && drain_mmio && !mmio_ack_i;
       if (rp_amo) amo_res_v <= 1'b0;       // 本拍注入
       unique case (hst)
         H_IDLE: begin
