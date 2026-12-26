@@ -1026,5 +1026,10 @@ module o6_dcache
   always_ff @(posedge clk_i)
     if (rst_ni && s_st == S_LOOK && st_req_i && !fill_g[spa_q[CL_O+1:CL_O]] && !s_lkf_q && st_lk_paddr_i == spa_q)
       assert (st_paddr_i == spa_q) else $error("dcache: store 口动作拍地址 %h 与查表地址 %h 不符", st_paddr_i, spa_q);
+  // S_AMO_RD 起不再重查，操作码 / 数据 / 掩码直接取自端口：请求必须一直保持到 done
+  // 例外：sfence.vma 与授予同拍时 PTW 放弃这次读 (o6_ptw P_REQ)，新的遍历会改地址；这里按 spa_q 读完，结果没人用。所以读 (AMO_LR) 不查地址
+  always_ff @(posedge clk_i)
+    if (rst_ni && (s_st == S_AMO_RD || s_st == S_AMO_EX || s_st == S_AMO_WR))
+      assert (st_req_i && st_amo_i && (st_paddr_i == spa_q || st_amo_op_i == AMO_LR)) else $error("dcache: AMO / 查表进行中请求撤掉了");
 `endif
 endmodule

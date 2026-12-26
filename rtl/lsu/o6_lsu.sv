@@ -1541,7 +1541,8 @@ module o6_lsu
 
   // I2a：SQ 头是比未完成的异步向量 load 更年轻的 store / AMO 时不排空、不执行 (向量 load 要读到它们之前的值)
   wire vbar_blk   = vbar_v_i && sq_head == vbar_i;
-  wire start_mmio = (hst == H_IDLE) && head_mmio_v && head_go_i && sq_drained_o;
+  // PTW 占着 D$ store 口时不开始 MMIO load：开始后口上的字段取自 SQ 头，D$ 会把 PTW 的读当成那一项的 AMO，改写页表项
+  wire start_mmio = (hst == H_IDLE) && head_mmio_v && head_go_i && sq_drained_o && !ptw_own;
   wire start_amo  = (hst == H_IDLE) && !start_mmio && head_amo_v && head_go_i && !ptw_own && !drain_own && !vbar_blk;
   assign head_start_o = start_mmio || start_amo;
 
