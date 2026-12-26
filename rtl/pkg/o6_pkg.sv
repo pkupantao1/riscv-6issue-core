@@ -965,7 +965,7 @@ package o6_pkg;
       // M3b：向量 store 数据 uop 的数据半边进 VIQ，不进 IQ_D / IQ_F
       // V1.2c：带标量源的乱序向量候选 (vxs) 也派一个数据半边读 x / f[rs1]
       c.dq[s]  = v[s] && ((u[s].fu == FU_ST && !u[s].vms && u[s].rs2_class != RC_FP) || (u[s].fu == FU_AMO && !amo_nodata(u[s].op)) ||
-                          (u[s].vxs && u[s].rs2_class == RC_INT));
+                          (u[s].vxs && u[s].rs2_class != RC_FP));
       c.f1[s]  = v[s] && ((u[s].fu == FU_ST && !u[s].vms && u[s].rs2_class == RC_FP) || (u[s].vxs && u[s].rs2_class == RC_FP));
       c.f0[s]  = v[s] && (u[s].fu == FU_FMA || u[s].fu == FU_FMISC || u[s].fu == FU_F2I || u[s].fu == FU_FDIV);
       c.fq[s]  = c.f0[s] || c.f1[s];
@@ -1292,7 +1292,7 @@ package o6_pkg;
         end
         if (u[s].fu == FU_ST || u[s].fu == FU_AMO) nsa++;
         if ((u[s].fu == FU_ST && !u[s].vms && u[s].rs2_class != RC_FP) || (u[s].fu == FU_AMO && !amo_nodata(u[s].op)) ||
-            (u[s].vxs && u[s].rs2_class == RC_INT)) nd++;   // LR 与 cbo.* 无数据 (同 gn_cls / o6_dispatch)；M3b 向量 store 数据进 VIQ
+            (u[s].vxs && u[s].rs2_class != RC_FP)) nd++;   // LR 与 cbo.* 无数据 (同 gn_cls / o6_dispatch)；M3b 向量 store 数据进 VIQ
         if (u[s].fu == FU_FMA || u[s].fu == FU_FMISC || u[s].fu == FU_F2I || u[s].fu == FU_FDIV ||
             (u[s].fu == FU_ST && !u[s].vms && u[s].rs2_class == RC_FP) || (u[s].vxs && u[s].rs2_class == RC_FP)) nf++;
         if (u[s].fu == FU_LD) nl++;
