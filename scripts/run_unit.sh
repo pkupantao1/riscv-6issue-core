@@ -26,6 +26,8 @@ case $N in
   mul)      DUT="rtl/exu/o6_mul.sv"; TOP=tb_mul; HIER="tb_mul.dut"
             DWSV=/export/SoftWare/Synopsys/syn/O-2018.06-SP1/dw/sim_ver
             case "$VDEFS" in *O6_DW_SIM*) VDEFS="$VDEFS -y $DWSV +libext+.v +incdir+$DWSV" ;; esac ;;
+  # 分支预测表 (o6_tage / o6_ittage)：VDEFS="+define+O6_FPGA" 用 o6_sram_sp 的 FPGA 实现 (字节写使能)
+  tage)     DUT="rtl/common/o6_mbist.sv rtl/common/o6_sram_sp.sv rtl/frontend/o6_tage.sv rtl/frontend/o6_ittage.sv"; TOP=tb_tage; HIER="tb_tage.u_tage tb_tage.u_ittage"; EXCL="o6_mbist" ;;
   *) echo "未知单元 $N"; exit 1 ;;
 esac
 W=$ROOT/work/unit/$N${TAG:+_$TAG}

@@ -53,6 +53,8 @@ module o6_ittage
     logic             u;
     logic [38:1]      tgt;
   } ent_t;
+  // 单独写的位段 (各段最低位为 1，见 o6_sram_sp)：{有效, 标签} / 置信 / 有用位 / 目标
+  localparam ent_t WSEG = '{v: 1'b0, tag: IT_TW'(1), ctr: 2'd1, u: 1'b1, tgt: 38'd1};
 
   // 第 t 张表用 TAGE 第 2t 张的折叠历史 (10 位索引折 / 12 位标签折)
   function automatic logic [IT_LG-1:0] i_idx(input logic [63:0] pc, input bp_fold_t f, input int t);
@@ -116,7 +118,7 @@ module o6_ittage
     assign f0_rok[t] = !w_pri[t];
     wire rd = f0_rd_i && !ini_busy && f0_rok[t];
     wire wr = !rd && w_go[t];
-    o6_sram_sp #(.DEPTH(NE), .WIDTH(EW), .STYLE("block")) u_m (
+    o6_sram_sp #(.DEPTH(NE), .WIDTH(EW), .STYLE("block"), .WSEG(WSEG)) u_m (
       .clk_i,
       .ce_i   (ini_busy || rd || wr),
       .we_i   (ini_busy || !rd),

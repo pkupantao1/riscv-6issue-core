@@ -60,6 +60,8 @@ module o6_tage
     logic [2:0]        ctr;
     logic [1:0]        u;
   } way_t;
+  // 单独写的位段 (各段最低位为 1，见 o6_sram_sp)：{有效, 标签, 槽号} / 计数器 / 有用位
+  localparam way_t WSEG = '{v: 1'b0, tag: '0, slot: 4'd1, ctr: 3'd1, u: 2'd1};
 
   //--------------------------------------------------------------------------
   // 索引 / 标签散列 (bpsim 的 v2 按同一公式)
@@ -129,7 +131,7 @@ module o6_tage
     for (genvar b = 0; b < 2; b++) begin : g_b
       wire rd  = f0_rd_i && !ini_busy && f0_idx[t][0] == 1'(b) && f0_rok[t];
       wire wr  = !rd && w_go[t] && wq[t][0].bank == 1'(b);
-      o6_sram_sp #(.DEPTH(1 << BA), .WIDTH(RW), .STYLE("block")) u_m (
+      o6_sram_sp #(.DEPTH(1 << BA), .WIDTH(RW), .STYLE("block"), .WSEG({2{WSEG}})) u_m (
         .clk_i,
         .ce_i   (ini_busy || rd || wr),
         .we_i   (ini_busy || !rd),

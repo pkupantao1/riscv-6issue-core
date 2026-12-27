@@ -21,6 +21,11 @@ for w in $WHAT; do
       done
       r=$(TAG=c1 VDEFS="+define+O6_SQ_SIZE=8" bash scripts/run_unit.sh lsu_fwd 2 +vec=200000 2>&1 | grep "种子通过")
       echo "unit lsu_fwd (SQ 8)：$r" | tee -a $OUT; echo "$r" | grep -q "：2 / 2" || bad=$((bad + 1))
+      # 分支预测表：行为模型与 FPGA 存储器各跑一遍
+      for v in "" "+define+O6_FPGA"; do
+        r=$(TAG=${v:+fpga} VDEFS="$v" bash scripts/run_unit.sh tage 3 2>&1 | grep "种子通过")
+        echo "unit tage ${v:+(O6_FPGA)}：$r" | tee -a $OUT; echo "$r" | grep -q "：3 / 3" || bad=$((bad + 1))
+      done
       # 向量 ALU 槽：组合 (行为乘法器) 与 4 级流水 + DesignWare 仿真模型 (综合用的分段乘法器 / 华莱士树)，各对原写法锁步
       for v in "0:" "4:+define+O6_DW_SIM"; do
         r=$(TAG=np${v%%:*} VDEFS="+define+VECU_ALU_NP=${v%%:*} ${v#*:}" bash scripts/run_unit.sh vecu_alu 1 2>&1 | grep "种子通过")
