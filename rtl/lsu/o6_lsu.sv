@@ -876,7 +876,7 @@ module o6_lsu
     for (int k = N_LDP - 1; k >= 0; k--)
       if (alive(l1_v[k], l1[k], br_upd_i, flush_i) && l1[k].u.fu == FU_LD && !l1[k].rp && !l1[k].pre &&
           !l1[k].excp && !l1[k].tlbmiss && !l1[k].mmio) begin
-        dpf_tv = 1'b1; dpf_tpch = l1[k].u.pch; dpf_tpa = l1[k].pa;
+        dpf_tv = l1_pmok[k]; dpf_tpch = l1[k].u.pch; dpf_tpa = l1[k].pa;   // PMA 不可访问的不训练：预取目标在同一页
       end
   end
   o6_dpf u_dpf (
@@ -911,17 +911,24 @@ module o6_lsu
 
   // D$ 只有一个预取口：store 预取 (第一条 STA 流水优先) 先，其次 load 步长预取 (预取只是提示，丢了无妨)
   // store 预取不看本拍分支杀 (2026-10-29，6 GHz：p160u62 in 组 kill_tag -> 优先选择 -> dc_pf_paddr_o −27.1)：预取只是提示
+  // PMA 不可访问的 store 不能预取 (同 dc_ld_kill_o：不能去下游取不存在的地址)；l1_pmok 只进 req，不进地址选择
   always_comb begin
     dc_pf_req_o = dpf_v; dc_pf_paddr_o = dpf_pa;
     spf_go = 1'b0;
     if (spf_v) begin dc_pf_req_o = 1'b1; dc_pf_paddr_o = spf_pa; spf_go = 1'b1; end
     for (int s = N_STA - 1; s >= 0; s--)
       if (l1_v[KS+s] && !flush_i && !l1[KS+s].excp && !l1[KS+s].tlbmiss && l1[KS+s].u.fu == FU_ST && !l1[KS+s].mmio) begin
-        dc_pf_req_o = 1'b1; dc_pf_paddr_o = l1[KS+s].pa; spf_go = 1'b0;
+        dc_pf_req_o = l1_pmok[KS+s]; dc_pf_paddr_o = l1[KS+s].pa; spf_go = 1'b0;
       end
     // 向量访存 (P2.1)：C 级已过 PMA / PMP 的行提前申请 MSHR (A 级的缺失 D$ 自己会申请)，后面的行与它的缺失重叠
     if (vc_v && vc_ok_q) begin dc_pf_req_o = 1'b1; dc_pf_paddr_o = vc_pa[PA_W-1:0]; spf_go = 1'b0; end
   end
+`ifndef SYNTHESIS
+  // 预取只能去可访问、可缓存的地址
+  always_ff @(posedge clk_i)
+    if (rst_ni && dc_pf_req_o)
+      assert (pma({{(64-PA_W){1'b0}}, dc_pf_paddr_o}, dbg_mode_i) == 2'b10) else $error("lsu: 预取了不可访问的地址 %h", dc_pf_paddr_o);
+`endif
   logic [NLQ-1:0] lq_pexcl;       // 在流水里、本拍已确定要等待后重新执行的 load (见 L2 判定之后)
   // 违例检查分两拍 (2026-10-25，6 GHz)：STA 的 L1 只算命中向量并寄存 (vh_q)，L2 再从中挑最老、取 rob / ftq，
   // 寄存后在 L3 报 ROB。原来 L1 一拍里 "命中 (含 lq_pexcl) -> 128 项环形最老 -> 与或取 rob / ftq" (b180：229 ps)。
@@ -1731,6 +1738,17 @@ module o6_lsu
   always_ff @(posedge clk_i)
     if (rst_ni && (hst == H_IDLE) && !vm_own && !ptw_own && ptw_sel && !ptw_take)
       assert (!(hs.ok && !hs.is_amo)) else $error("lsu: ptw_sel 选择与原 ptw_take 写法不等价 (头可排空)");
+  // PTW 只能读可访问、可缓存的地址
+  always_ff @(posedge clk_i)
+    if (rst_ni && ptw_take)
+      assert (pma({{(64-PA_W){1'b0}}, ptw_mem_addr_i}, 1'b0) == 2'b10) else $error("lsu: PTW 读不可访问的地址 %h", ptw_mem_addr_i);
+  // PTW 占口期间地址不变 (dc_st_paddr_o 直接用它)
+  logic [PA_W-1:0] ptw_a_q;
+  always_ff @(posedge clk_i) begin
+    ptw_a_q <= ptw_mem_addr_i;
+    if (rst_ni && ptw_own)
+      assert (ptw_mem_addr_i == ptw_a_q) else $error("lsu: PTW 占口期间地址变了 %h -> %h", ptw_a_q, ptw_mem_addr_i);
+  end
 `endif
 
   always_ff @(posedge clk_i or negedge rst_ni) begin

@@ -82,6 +82,7 @@ module o6_ptw
   logic [58:0] ga;         // G-stage 正在翻译的 GPA
   logic [55:0] sa;         // 两级时 VS PTE 的 GPA (隐式 guest page fault 用)
   logic        abort;      // 遍历期间被冲刷：等在途数据回来后丢弃
+  logic        rd_v;       // LSU 已接受、数据还没回来的读：LSU 到那时为止直接用 mem_addr_o，不能开始新的遍历 (a 会变)
   // VS-stage 叶子 (两级时先存下，G-stage 完成后合并)
   logic [2:0]  vs_lvl;
   logic        vs_nap;
@@ -105,8 +106,9 @@ module o6_ptw
   wire         ngon  = nv && (hgmode_i != 4'd0);
   wire  [2:0]  glvl0 = (hgmode_i == 4'd10) ? 3'd4 : (hgmode_i == 4'd9) ? 3'd3 : 3'd2;
 
-  assign busy_o     = (st != P_IDLE);
-  assign mem_req_o  = (st == P_REQ) && !abort;
+  assign busy_o     = (st != P_IDLE) || rd_v;
+  // 不可访问的地址不发请求：LSU 当拍就可能接受，读会一直送到 AXI
+  assign mem_req_o  = (st == P_REQ) && !abort && mem_ok(a);
   assign mem_addr_o = a[PA_W-1:0];
 
   function automatic logic [8:0] vpn_slice(input logic [VPN_W-1:0] v, input logic [2:0] l);
@@ -182,17 +184,20 @@ module o6_ptw
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
-      st <= P_IDLE; abort <= 1'b0; is_d <= 1'b0; vpn <= '0; lvl <= '0; a <= '0; rv <= 1'b0;
+      st <= P_IDLE; abort <= 1'b0; rd_v <= 1'b0; is_d <= 1'b0; vpn <= '0; lvl <= '0; a <= '0; rv <= 1'b0;
       gon <= 1'b0; ph <= 1'b0; gfin <= 1'b0; glvl <= '0; ga <= '0; sa <= '0;
       vs_lvl <= '0; vs_nap <= 1'b0; vs_perm <= '0; vs_pbmt <= '0;
       r_fault <= '0; r_ppn <= '0; r_perm <= '0; r_lvl <= '0; r_nap <= 1'b0; r_pbmt <= '0;
       r_gperm <= '0; r_gpa <= '0; r_gimp <= 1'b0;
     end else begin
       if (flush_i && st != P_IDLE) abort <= 1'b1;
+      // 冲刷 (或 PMP 拒绝) 与 LSU 接受在同一拍时，状态机不等数据
+      if (mem_gnt_i)        rd_v <= 1'b1;
+      else if (mem_valid_i) rd_v <= 1'b0;
       unique case (st)
         P_IDLE: begin
           abort <= 1'b0;
-          if (!flush_i && (dreq_i || ireq_i)) begin
+          if (!flush_i && !rd_v && (dreq_i || ireq_i)) begin
             logic [55:0] s1a;
             is_d <= dreq_i;
             vpn  <= nvpn;
