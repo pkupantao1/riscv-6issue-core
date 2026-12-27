@@ -192,6 +192,9 @@ module o6_vecu
   input  var sq_ptr_t         cv_sqb_i,
   output logic                vm_async_o,
   output sq_ptr_t             vm_sqb_o,
+  // 预查得到的物理页 (基址页 / 末字节页) 随 load 进 lq；vm_ppn：访存引擎当前这次访问用的那页
+  input  wire  [PA_W-1:12]    cv_ppn0_i, cv_ppn1_i,
+  output logic [PA_W-1:12]    vm_ppn_o,
   output logic                vbar_v_o,
   output sq_ptr_t             vbar_o,
   output logic                vasync_o
@@ -882,6 +885,7 @@ module o6_vecu
   logic [31:0]           lq_inst [LQD];
   logic [63:0]           lq_a    [LQD];
   sq_ptr_t               lq_sqb  [LQD];
+  logic [PA_W-1:12]      lq_ppn0 [LQD], lq_ppn1 [LQD];   // 预查得到的物理页
   logic [$clog2(QD):0]   lq_qold [LQD];
   logic                  lq_mk   [LQD];
   logic [2:0]            mf_n;      // V5：本拍走快路径直接切换的 lq 头标记数 (逻辑见改名)
@@ -897,6 +901,7 @@ module o6_vecu
   logic [31:0] me_i;
   logic [63:0] me_a, me_b;
   sq_ptr_t     me_sqb;
+  logic [PA_W-1:12] me_ppn0, me_ppn1;
   logic        m_on, m_as;
   logic [31:0] me_rset;          // 这条读写的寄存器 (开始时锁存；更年轻的指令在它做完前与之不相交才放行)
   logic        ma_go;            // 访存队列头开始 (逻辑见访存引擎)
@@ -1431,6 +1436,7 @@ module o6_vecu
       if (x_start && lq_qold[k] != '0) lq_qold[k] <= lq_qold[k] - 1'b1;
     if (cv_lq) begin
       lq_inst[lq_t] <= cv_inst_i; lq_a[lq_t] <= cv_a_i; lq_sqb[lq_t] <= cv_sqb_i;
+      lq_ppn0[lq_t] <= cv_ppn0_i; lq_ppn1[lq_t] <= cv_ppn1_i;
       lq_qold[lq_t] <= q_n - ($clog2(QD)+1)'(x_start);
       lq_mk[lq_t]   <= cv_mk_i; lq_pd[lq_t] <= cv_pd_i; lq_vd[lq_t] <= cv_vd_i; lq_ng[lq_t] <= cv_ng_i; lq_pg[lq_t] <= cv_pg_i;
       lq_ws[lq_t]   <= cv_mk_i ? '0 : f_mrs(cvd);
@@ -3202,6 +3208,7 @@ module o6_vecu
       me_i    <= m_go ? ri_q : lq_inst[lq_h];
       me_a    <= mn_a; me_b <= mn_b;
       me_sqb  <= lq_sqb[lq_h];
+      me_ppn0 <= lq_ppn0[lq_h]; me_ppn1 <= lq_ppn1[lq_h];
       me_rset <= m_go ? m_rset : ma_rset;
     end
   // LSU：引擎这条是异步 load 时访问 D$ 只等比它老的 store；最老的未做完的异步 load 的 SQ 界 (引擎里的，写回完为止；否则访存队列头)
@@ -3413,6 +3420,7 @@ module o6_vecu
   assign vm_req_o   = m_run && !m_end && m_bany && !m_mis && (mq_n < 4'(MQD) || vm_done_i);
   assign vm_we_o    = md.st;
   assign vm_va_o    = m_fa;
+  assign vm_ppn_o   = (m_fa[12] == me_a[12]) ? me_ppn0 : me_ppn1;     // 异步 load 的范围 (VEL_SPAN) 至多跨两页
   assign vm_ln_o    = m_ln;
   wire m_push = vm_req_o && vm_ack_i;
   // 突发 (P2.3，docs/11 §7)：按指令定每次访问的长度 —— 合并方式 (单位步长 / 整寄存器 / 掩码 / fault-only-first，不分段)
@@ -3510,7 +3518,7 @@ module o6_vecu
 `ifndef SYNTHESIS
   // 提前应答后不会再有出错的行回来
   always_ff @(posedge clk_i) if (rst_ni && m_tail) assert (!(vm_done_i && vm_fault_i)) else $error("vecu: 向量 load 提前应答后又报访存错误");
-  // I2a：异步 load 预查过 [基址, 基址 + VEL_SPAN)，不会出错 (页表在提交后被改且没有 sfence 才可能，按不支持处理)；
+  // I2a：异步 load 预查过 [基址, 基址 + VEL_SPAN)，访存用预查得到的物理页，不会出错；
   //   访问范围在预查范围内；同步请求不会与异步 load 同时在引擎里
   always_ff @(posedge clk_i)
     if (rst_ni) begin

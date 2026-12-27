@@ -351,6 +351,7 @@ module o6_core
   cmpl_t       vpc_cmpl;
   logic        vm_async, vbar_v, vasync;
   sq_ptr_t     vm_sqb, vbar;
+  logic [PA_W-1:12] vpc_ppn0, vpc_ppn1, vm_ppn;   // 预查得到的物理页 (基址页 / 末字节页)；异步 load 当前这次访问的物理页
 
   o6_dispatch u_ds (
     .clk_i, .rst_ni, .flush_i(flush), .br_upd_i(br_upd),
@@ -434,6 +435,12 @@ module o6_core
           p = p + 1'b1;
         end
     end
+  // 预查得到的物理页记到它的 VDQ 项里 (按 ROB 位置找)，提交时随它送 VECU：提交后访存用这两页，不再查 DTLB
+  logic [PA_W-1:12] vdq_ppn0 [VDQ_N], vdq_ppn1 [VDQ_N];
+  always_ff @(posedge clk_i)
+    if (vpc_cmpl.valid)
+      for (int k = 0; k < VDQ_N; k++)
+        if (vdq[k].rob == vpc_cmpl.rob_idx) begin vdq_ppn0[k] <= vpc_ppn0; vdq_ppn1[k] <= vpc_ppn1; end
   // 队头的标量源：整数读 PRF 最后一个读口，浮点借 P3 的浮点读口 (vea 开着时 P3 不再有带浮点源的向量指令)
   logic [63:0] vdq_xa, vdq_fa;
   wire  [63:0] vdq_a = (vdq_hd.c1 == RC_FP) ? vdq_fa : (vdq_hd.c1 == RC_INT) ? vdq_xa : 64'd0;
@@ -951,6 +958,7 @@ module o6_core
     .vfr_v_o(vfr_v), .vfr_p_o(vfr_p), .vwpend_o(vwpend),
     .cv_v_i(vdq_hv), .cv_inst_i(vdq_hd.raw), .cv_a_i(vdq_a), .cv_acc_o(vacc), .cv_ill_o(cv_ill), .cv_go_i(vea_cm != '0), .cv_gon_i(vea_cm),
     .cvx_v_i(cvx_v), .cvx_inst_i(cvx_inst), .cvx_pd_i(cvx_pd), .cvx_vd_i(cvx_vd), .cvx_ng_i(cvx_ng), .cvx_pg_i(cvx_pg), .cvx_acc_o(cvx_acc),
+    .cv_ppn0_i(vdq_ppn0[vdq_h]), .cv_ppn1_i(vdq_ppn1[vdq_h]), .vm_ppn_o(vm_ppn),
     .cv_sqb_i(vdq_hd.sqb), .vm_async_o(vm_async), .vm_sqb_o(vm_sqb), .vbar_v_o(vbar_v), .vbar_o(vbar), .vasync_o(vasync)
   );
 
@@ -1061,8 +1069,9 @@ module o6_core
     .vm_req_i(vm_req), .vm_ack_o(vm_ack), .vm_we_i(vm_we), .vm_cont_i(vm_cont), .vm_va_i(vm_va), .vm_ln_i(vm_ln),
     .vm_wdata_i(vm_wdata), .vm_wmask_i(vm_wmask),
     .vm_done_o(vm_done), .vm_rdata_o(vm_rdata), .vm_fault_o(vm_fault), .vm_flane_o(vm_flane), .vm_cause_o(vm_cause), .vm_conf_o(vm_conf), .vm_tce_o(vm_tce),
-    .vm_async_i(vm_async), .vm_sqb_i(vm_sqb), .vbar_v_i(vbar_v), .vbar_i(vbar),
+    .vm_async_i(vm_async), .vm_sqb_i(vm_sqb), .vm_ppn_i(vm_ppn), .vbar_v_i(vbar_v), .vbar_i(vbar),
     .vpc_v_i(vpc_v), .vpc_va_i(vpc_va), .vpc_rob_i(vpc_rob), .vpc_bm_i(vpc_bm), .vpc_eb_i(vpc_eb), .vpc_we_i(vpc_we), .vpc_cmpl_o(vpc_cmpl),
+    .vpc_ppn0_o(vpc_ppn0), .vpc_ppn1_o(vpc_ppn1),
     .vsd_v_i(vsd_v), .vsd_sq_i(vsd_sq), .vsd_d_i(vsd_d), .vsd_bm_i(vsd_bm),
     .vlw_mk_o(vlw_mk), .vlw_m0_o(vlw_m0), .vlw_k_o(vlw_k), .vlw_eb_o(vlw_eb),
     .dctx_i(dctx), .hctx_i(hctx), .tlb_flush_i(tlb_flush),

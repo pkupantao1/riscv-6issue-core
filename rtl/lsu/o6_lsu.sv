@@ -175,6 +175,7 @@ module o6_lsu
   //   (头是比它年轻的 store / AMO) 不排空，免得它读到更年轻的写
   input  wire                 vm_async_i,
   input  var sq_ptr_t         vm_sqb_i,
+  input  wire  [PA_W-1:12]    vm_ppn_i,            // vm_async：预查得到的物理页 (不再查 DTLB)
   input  wire                 vbar_v_i,
   input  var sq_ptr_t         vbar_i,
   // I2a VPC：P3 的 EX 级送来的预查 (单位步长类向量 load 的 [基址, 基址 + VEL_SPAN))，三拍后经完成口完成 (不通过则 replay)
@@ -185,6 +186,7 @@ module o6_lsu
   input  wire  [1:0]          vpc_eb_i,
   input  wire                 vpc_we_i,            // M3b：向量 store 的检查 uop (按写权限查)
   output cmpl_t               vpc_cmpl_o,
+  output logic [PA_W-1:12]    vpc_ppn0_o, vpc_ppn1_o,   // 与 vpc_cmpl 同拍：基址页 / 末字节页的物理页号
   input  wire                 lr_clear_i,          // 陷入时清 LR 保留
   // M3 (docs/11 §9g)：向量 load 数据 uop (uop.vml) 在 load 流水里整行读，结果经 VECU 的 load 写口写向量物理寄存器
   //   (vlw_bm 的字节写 load 数据，vlw_ov 时其余字节写 vd 旧值 vlw_old；vlw_last = 这条 uop 写完，清忙)。
@@ -487,6 +489,8 @@ module o6_lsu
   logic            vc_v, vc_we, vc_pf, vc_af;
   logic            vc_ok_q;        // C 级当前这行已通过检查 (寄存：给预取提示用，P2.1)
   logic            vt_cont;        // T 级这行是突发的后续行 (P2.3)
+  logic            vt_as;          // T 级这行属于提交后的异步 load，物理页 vt_ppn 是预查得到的
+  logic [PA_W-1:12] vt_ppn;
   logic [PA_W-1:0] vl_pa;          // 最近一行离开 T 级的物理地址 (后续行 = 它 + 64)
   logic            vd_q, vd_we;    // A 级本拍 D$ 收下 -> 下一拍报完成 (读数据那拍)
   logic            vd_ft;          // 报完成时同时报错 (那次后面的行出错，P3)
@@ -1798,6 +1802,9 @@ module o6_lsu
     if (vt_cont) begin
       // 突发的后续行 (P2.3)：与首行同页，首行已查过权限；物理地址 = 上一行 + 64 (行内偏移取本行的)
       pa64 = {{(64-PA_W){1'b0}}, vl_pa[PA_W-1:6] + 1'b1, vt_va[5:0]};
+    end else if (vt_as) begin
+      // 提交后的异步 load 已不能报错：DTLB 项可能已被换出，重走页表会读到还没 sfence 的新页表项 (如 A 位已清)
+      pa64 = {{(64-PA_W){1'b0}}, vt_ppn, vt_va[11:0]};
     end else if (dctx_i.xl) begin
       if (dctx_i.cn && !va_canon(vt_va, dctx_i.vam)) vm_pf = 1'b1;
       else if (!dctx_i.cn && vt_va[63:VA_W] != '0) begin vm_gf = 1'b1; vm_gx = {7'b0, vt_va[58:2]}; end
@@ -1941,7 +1948,7 @@ module o6_lsu
   always_ff @(posedge clk_i) begin
     if (vm_ack_o) begin
       vt_va <= pm_x(vm_va_i, dctx_i.pmm, dctx_i.zx); vt_we <= vm_we_i; vt_cont <= vm_cont_i; vt_ln <= vm_ln_i;
-      vt_wd <= vm_wdata_i; vt_wm <= vm_wmask_i;
+      vt_wd <= vm_wdata_i; vt_wm <= vm_wmask_i; vt_as <= vm_async_i; vt_ppn <= vm_ppn_i;
     end
     if (t2c) begin
       vc_pa <= vm_tpa; vc_we <= vt_we; vc_pf <= vm_pf; vc_af <= vm_af; vc_gf <= vm_gf; vc_gx <= vm_gx; vc_ln <= vt_ln;
@@ -2083,6 +2090,8 @@ module o6_lsu
     vpc_cmpl_o.flush_after <= 1'b0;
     vpc_cmpl_o.replay      <= !ok;
     vpc_cmpl_o.fflags      <= '0;
+    vpc_ppn0_o             <= pc_lo0[PA_W-1:12];
+    vpc_ppn1_o             <= pc_lo1[PA_W-1:12];
   end
 
   //==========================================================================

@@ -112,6 +112,8 @@ module o6_vecu_stub
   input  var sq_ptr_t         cv_sqb_i,
   output logic                vm_async_o,
   output sq_ptr_t             vm_sqb_o,
+  input  wire  [PA_W-1:12]    cv_ppn0_i, cv_ppn1_i,
+  output logic [PA_W-1:12]    vm_ppn_o,
   output logic                vbar_v_o,
   output sq_ptr_t             vbar_o,
   output logic                vasync_o
@@ -121,6 +123,7 @@ module o6_vecu_stub
   assign cvx_acc_o = '0;
   assign vm_async_o = 1'b0;           // 没有异步 load (I2a)
   assign vm_sqb_o   = '0;
+  assign vm_ppn_o   = '0;
   assign vbar_v_o   = 1'b0;
   assign vbar_o     = '0;
   assign vasync_o   = 1'b0;
