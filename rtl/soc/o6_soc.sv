@@ -25,6 +25,7 @@ module o6_soc
   input  wire                 clk_i,
   input  wire                 rst_ni,          // 外部异步复位 (片内同步释放)
   input  wire                 test_mode_i,     // 扫描测试：复位同步器旁路，复位由引脚直控 (功能模式接 0)
+  input  wire                 sys_rst_req_i,   // 系统复位请求 (clk_i 同步)：与 ndmreset 相同，在途的 AXI 事务照常做完 (存储器不能跟着复位)
 
   // AXI4 主口 (DRAM)
   output logic [3:0]          m_awid,
@@ -74,8 +75,9 @@ module o6_soc
   // 复位：异步置位、同步释放 (test_mode 下旁路)
   //==========================================================================
   logic rst_por_n, rst_n, ndmreset;
-  o6_rst_sync u_rst_sync (.clk_i, .rst_ni, .test_mode_i, .rst_no(rst_por_n));     // 调试模块用
-  o6_rst_sync u_rst_sys  (.clk_i, .rst_ni(rst_por_n && !ndmreset), .test_mode_i, .rst_no(rst_n));  // 其余
+  wire  sys_rst_req = ndmreset || sys_rst_req_i;
+  o6_rst_sync u_rst_sync (.clk_i, .rst_ni, .test_mode_i, .rst_no(rst_por_n));     // 调试模块、AXI 主口用
+  o6_rst_sync u_rst_sys  (.clk_i, .rst_ni(rst_por_n && !sys_rst_req), .test_mode_i, .rst_no(rst_n));  // 其余
 
   //==========================================================================
   // 调试：JTAG DTM + DM
@@ -202,7 +204,7 @@ module o6_soc
   end
 
   o6_line2axi u_l2a (
-    .clk_i, .rst_ni(rst_n),
+    .clk_i, .rst_ni(rst_por_n), .flush_i(sys_rst_req),
     .req_valid_i(b_req_valid), .req_ready_o(b_req_ready), .req_we_i(b_req_we),
     .req_addr_i(b_req_addr), .req_data_i(b_req_data), .req_id_i(b_req_id),
     .resp_valid_o(b_resp_valid), .resp_ready_i(b_resp_ready), .resp_id_o(b_resp_id), .resp_data_o(b_resp_data),

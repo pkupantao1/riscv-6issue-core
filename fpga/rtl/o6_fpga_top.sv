@@ -51,9 +51,8 @@ module o6_fpga_top #(
   );
   BUFG u_bufg (.I(clk_mmcm), .O(clk));
 
-  logic sys_rst_n, core_hold, core_rst_n;
+  logic sys_rst_n, core_hold;
   o6_rst_sync u_rs_sys  (.clk_i(clk), .rst_ni(locked), .test_mode_i(1'b0), .rst_no(sys_rst_n));
-  o6_rst_sync u_rs_core (.clk_i(clk), .rst_ni(locked && !core_hold), .test_mode_i(1'b0), .rst_no(core_rst_n));
 
   //---------------- RISC-V JTAG：TCK 走 BUFG；TDO 不驱动时弱上拉 (这里直接输出 1)
   logic rv_tck_g, rv_tdo_q, rv_tdo_oe;
@@ -82,7 +81,7 @@ module o6_fpga_top #(
 
   //---------------- SoC
   o6_soc #(.TICK_DIV(TICK_DIV), .N_EXT_IRQ(8), .HAS_FPU(1'b1), .HAS_MMU(1'b1), .HAS_L2(1'b1), .L2_RD_LAT(1)) u_soc (
-    .clk_i(clk), .rst_ni(core_rst_n), .test_mode_i(1'b0),
+    .clk_i(clk), .rst_ni(sys_rst_n), .test_mode_i(1'b0), .sys_rst_req_i(core_hold),
     .m_awid(awid[0]), .m_awaddr(awaddr[0]), .m_awlen(awlen[0]), .m_awsize(awsize[0]), .m_awburst(awburst[0]),
     .m_awvalid(awvalid[0]), .m_awready(awready[0]),
     .m_wdata(wdata[0]), .m_wstrb(wstrb[0]), .m_wlast(wlast[0]), .m_wvalid(wvalid[0]), .m_wready(wready[0]),
@@ -172,5 +171,5 @@ module o6_fpga_top #(
       else if (&hb[22:0]) tx_seen <= 1'b0;
     end
   end
-  assign led = {tx_seen, core_rst_n, locked, hb[25]};
+  assign led = {tx_seen, !core_hold, locked, hb[25]};
 endmodule

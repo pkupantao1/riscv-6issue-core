@@ -13,6 +13,7 @@ case $N in
   rob)      DUT="rtl/backend/o6_rob.sv"; TOP=tb_rob; HIER="tb_rob.dut" ;;
   mmu)      DUT="rtl/mmu/o6_pmp.sv rtl/mmu/o6_ptw.sv rtl/mmu/o6_tlb.sv"; TOP=tb_mmu; HIER="tb_mmu.u_ptw tb_mmu.u_itlb tb_mmu.u_dtlb" ;;
   dcache)   DUT="rtl/common/o6_mbist.sv rtl/common/o6_sram_sp.sv rtl/cache/o6_dcache.sv"; TOP=tb_dcache; HIER="tb_dcache.dut"; EXCL="o6_sram_sp" ;;
+  line2axi) DUT="rtl/soc/o6_line2axi.sv fpga/rtl/o6_axi_arb2.sv"; TOP=tb_line2axi; HIER="tb_line2axi.u1 tb_line2axi.u2" ;;
   # 向量 ALU 槽：新写法 vs 原写法 (tb/unit/o6_vecu_alu_ref.sv) 锁步；o6_vecu.sv 里引用 fpnew，带上 cvfpu
   vecu_alu)   DUT="$(tr '\n' ' ' < $ROOT/rtl/fpu/cvfpu.f) rtl/vec/o6_vecu.sv tb/unit/o6_vecu_alu_ref.sv"; TOP=tb_vecu_alu; HIER="tb_vecu_alu"
             VDEFS="$VDEFS +incdir+$SRC/third_party/cvfpu/src/common_cells/include"

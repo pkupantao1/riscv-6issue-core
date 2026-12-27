@@ -38,7 +38,7 @@ module tb_gate;
 `else
   o6_soc #(.TICK_DIV(10), .HAS_FPU(1'b1), .HAS_MMU(1'b1), .L2_RD_LAT(2)) dut (
 `endif
-    .clk_i(clk), .rst_ni(rst_n), .test_mode_i(1'b0),
+    .clk_i(clk), .rst_ni(rst_n), .test_mode_i(1'b0), .sys_rst_req_i(1'b0),
     .m_awid(awid), .m_awaddr(awaddr), .m_awlen(awlen), .m_awsize(awsize), .m_awburst(awburst),
     .m_awvalid(awvalid), .m_awready(awready),
     .m_wdata(wdata), .m_wstrb(wstrb), .m_wlast(wlast), .m_wvalid(wvalid), .m_wready(wready),

@@ -12,7 +12,7 @@ for w in $WHAT; do
   case $w in
     unit)
       for u in "freelist +cycles=200000" "iq +cycles=40000" "lsu_fwd +vec=200000" "dcache +cycles=40000" \
-               "mmu +cycles=20000" "rob +cycles=40000"; do
+               "mmu +cycles=20000" "rob +cycles=40000" "line2axi +cycles=40000"; do
         set -- $u
         r=$(bash scripts/run_unit.sh $1 3 ${@:2} 2>&1)
         l=$(echo "$r" | grep "种子通过"); f=$(echo "$r" | grep -o "功能 [0-9.]*%" | head -1)

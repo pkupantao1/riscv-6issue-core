@@ -15,7 +15,7 @@ module tb_scan;
   wire  [NC-1:0] so;
 
   o6_soc dut (
-    .clk_i(clk), .rst_ni(rst_n), .test_mode_i(1'b1),
+    .clk_i(clk), .rst_ni(rst_n), .test_mode_i(1'b1), .sys_rst_req_i(1'b0),
     .m_awid(), .m_awaddr(), .m_awlen(), .m_awsize(), .m_awburst(), .m_awvalid(), .m_awready(1'b0),
     .m_wdata(), .m_wstrb(), .m_wlast(), .m_wvalid(), .m_wready(1'b0),
     .m_bid(4'b0), .m_bresp(2'b0), .m_bvalid(1'b0), .m_bready(),
