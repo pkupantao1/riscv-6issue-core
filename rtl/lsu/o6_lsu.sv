@@ -1536,8 +1536,10 @@ module o6_lsu
   hc_t hc0_q, hc1_q;
   hc_t hs;
   assign hs = pa_adv_q ? hc1_q : hc0_q;
+  // vm_own：更老的同步向量 load 提前应答 (P2.4b) 后可能还有行在 A 级等回填，它没有 vbar；AMO 先执行的话，它会读到 AMO 写的值
+  //   (vm_tce_o 处的说明只列了 SQ 排空 / PTW，AMO 由这一项挡住)
   wire head_amo_v = sqv[sq_head.idx] && sqh.is_amo && !sqh.amo_done && sqh.addr_ok && sqh.fchk && !sqh.fault && sqh.data_ok &&
-                    sqh.rob == rob_head_i && !amo_res_v;
+                    sqh.rob == rob_head_i && !amo_res_v && !vm_own;
 
   // I2a：SQ 头是比未完成的异步向量 load 更年轻的 store / AMO 时不排空、不执行 (向量 load 要读到它们之前的值)
   wire vbar_blk   = vbar_v_i && sq_head == vbar_i;
@@ -1962,6 +1964,9 @@ module o6_lsu
   // I2a：比未完成的异步向量 load 更年轻的 store 不排空 (界在 SQ 头时)
   always_ff @(posedge clk_i) if (rst_ni && drain_done && vbar_v_i)
     assert (sq_head != vbar_i) else $error("lsu: SQ 头的 store 越过了未完成的异步向量 load 排空");
+  // AMO 执行期间 A 级没有向量行：更老的向量 load 都已读完
+  always_ff @(posedge clk_i) if (rst_ni && (hst == H_AMO || hst == H_AMO_WAIT))
+    assert (!vm_own) else $error("lsu: AMO 执行时，更老的向量 load 还有行没读");
   // 异步向量 load 访问 D$ 时比它老的 store 都已排空
   always_ff @(posedge clk_i) if (rst_ni && c2a && vm_async_i)
     assert (sq_head == vm_sqb_i) else $error("lsu: 异步向量 load 访问时比它老的 store 还没排空");
