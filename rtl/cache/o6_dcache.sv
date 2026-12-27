@@ -612,7 +612,8 @@ module o6_dcache
     s_match = mshr_match(spa[PA_W-1:CL_O], m_st, m_line);
     st_alloc_idx = fr_pick[0]; st_alloc_ok = fr_have[1];
     st_miss_alloc = (s_st == S_LOOK) && st_req_i && !fill_g[spa_q[CL_O+1:CL_O]] && !s_lkf_q && st_lk_paddr_i == spa_q &&
-                    !s_hit && !(|s_match) && st_alloc_ok;
+                    !s_hit && !(|s_match) && st_alloc_ok &&
+                    !(st_amo_i && (st_amo_op_i == AMO_CBOC || st_amo_op_i == AMO_CBOF));   // cbo.clean / flush 缺失不分配 (见 S_LOOK)
   end
 
   // 预取口打拍 (2026-11-06，6 GHz：跨模块 LSU 选择 -> pf_paddr_i -> 查 tag / MSHR -> pf_alloc -> m_st −88.33)。
