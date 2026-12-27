@@ -1869,7 +1869,7 @@ module o6_lsu
   assign vm_rdata_o        = dc_v_rdata_i;
   // P2.4b：VECU 在 T / C 都空时可提前应答向量 load。剩下的行只在 A 级 (占着 D$，SQ 排空 / PTW 进不来，
   //   所以更年轻的标量 store 不会先改掉它还没读的行) 或已读出、在回 VECU 的路上
-  assign vm_tce_o          = !vt_v && !vc_v;
+  assign vm_tce_o          = !vt_v && !vc_v && !(va_v && va_ft) && !vd_flt;   // 截短的那次完成时还要报错
   // 向量 store 与更年轻的标量 load (P2.4a)：向量 store 在 ROB 头，LQ 里的 load 都比它年轻。
   //   写一行那拍 (a_fin && va_we)：LQ 里已有地址的 load 同行，或 load 流水里有正在走的 (地址还没进 LQ，保守算冲突)
   //   -> 冲突，VECU 应答时要求提交后冲刷 (那些 load 可能已读到旧值)。之后执行的 load 读到的是新值
