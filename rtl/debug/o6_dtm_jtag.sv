@@ -106,7 +106,10 @@ module o6_dtm_jtag #(
           unique case (ir)
             IR_IDCODE: dr <= {9'b0, IDCODE};
             IR_DTMCS:  dr <= {9'b0, 14'b0, 1'b0, 1'b0, 1'b0, 3'd1 /*idle*/, dmistat, 6'd7 /*abits*/, 4'd1 /*0.13*/};
-            IR_DMI:    dr <= {q_addr, rsp_data, (busy ? 2'd3 : dmistat)};
+            IR_DMI: begin
+              dr <= {q_addr, rsp_data, (busy ? 2'd3 : dmistat)};
+              if (busy && dmistat == 2'd0) dmistat <= 2'd3;            // 报了忙就粘滞：这次移入的请求不执行
+            end
             IR_MBIST:  dr <= {33'b0, 5'b0, mb_s2, mb_start};
             default:   dr <= '0;
           endcase

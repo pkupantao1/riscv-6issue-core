@@ -653,7 +653,7 @@ module o6_frontend
       else if (!ut_gxp)                                   begin f0_fflt = 1'b1; f0_cause = EXC_INST_GPAGE; end   // G-stage 不可执行
       else if (!(ut_xok || (dbg_mode_i && ut_pg0)))         f0_fflt = 1'b1;
     end else if (!exec_ok(pc0)) f0_fflt = 1'b1;
-    f0_flt = f0_fflt || (!f0_umiss && !ipmp_ok);
+    f0_flt = f0_fflt || (!f0_umiss && !ipmp_ok && !(dbg_mode_i && pa0[PA_W-1:12] == '0));   // 调试模式下 PMP 不挡调试存储区
   end
   // PTW 指令请求打拍 (2026-11-06，6 GHz：跨模块 be_redirect_i -> pc0 -> ITLB -> ptw_ireq_o -> PTW −17.55)。
   // vpn / v 直接用 f0_umiss 拍已寄存的 uq_vpn / uq_xv，只新增 ireq_q。请求晚一拍：

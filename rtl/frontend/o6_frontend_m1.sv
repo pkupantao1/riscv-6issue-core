@@ -325,7 +325,8 @@ module o6_frontend_m1
         begin nreq_flt = 1'b1; nreq_cause = EXC_INST_PAGE; end
       nreq_pa = {{(64-PA_W){1'b0}}, itlb_ppn[0], nreq_pc[11:0]};
     end
-    if (!nreq_flt && !nreq_miss && (!exec_ok(nreq_pa) || !ipmp_ok)) begin nreq_flt = 1'b1; nreq_cause = EXC_INST_ACCESS; end
+    if (!nreq_flt && !nreq_miss &&                              // 调试模式下 PMP 不挡调试存储区
+        (!exec_ok(nreq_pa) || (!ipmp_ok && !(dbg_mode_i && nreq_pa[PA_W-1:12] == '0)))) begin nreq_flt = 1'b1; nreq_cause = EXC_INST_ACCESS; end
   end
 
   // 提交级冲刷 (陷入 / xRET / satp 写) 那一拍特权级与 satp 还是旧值：本拍只记 idle_pc 不发请求，

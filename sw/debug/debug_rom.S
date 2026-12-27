@@ -25,7 +25,7 @@ _exception:
     sw    zero, 0x10C(zero) # EXCEPTION
     ebreak
 going:
-    csrr  s0, dscratch0
+    csrrw s0, dscratch0, s0 # 写 CSR 会冲刷重取：提前取到的抽象命令可能是上一条
     sw    zero, 0x104(zero) # GOING
     jalr  zero, 0x300(zero) # WHERETO
     nop

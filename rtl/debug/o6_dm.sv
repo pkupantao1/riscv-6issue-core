@@ -61,7 +61,8 @@ module o6_dm
   //          andi s0, s0, 1; bnez s0, going
   //          lbu s0, 0x400(zero); andi s0, s0, 2; bnez s0, resume; j loop
   //  _exception: sw zero, 0x10C(zero); ebreak
-  //  going:  csrr s0, dscratch0; sw zero, 0x104(zero); jalr zero, 0x300(zero)
+  //  going:  csrrw s0, dscratch0, s0; sw zero, 0x104(zero); jalr zero, 0x300(zero)
+  //          写 CSR 会在提交后冲刷重取：bnez 猜中时抽象命令区在 command 写入之前就取了，不重取就执行上一条命令
   //  resume: csrr s0, mhartid; sw s0, 0x108(zero); csrr s0, dscratch0; dret
   localparam int NROM = 24;
   logic [31:0] rom [NROM];
@@ -82,7 +83,7 @@ module o6_dm
   assign rom[14] = 32'h00000013;   // 838 nop
   assign rom[15] = 32'h10002623;   // 83c sw    zero, 0x10c(zero)    (_exception)
   assign rom[16] = 32'h00100073;   // 840 ebreak
-  assign rom[17] = 32'h7b202473;   // 844 csrr  s0, dscratch0        (going)
+  assign rom[17] = 32'h7b241473;   // 844 csrrw s0, dscratch0, s0    (going)
   assign rom[18] = 32'h10002223;   // 848 sw    zero, 0x104(zero)
   assign rom[19] = 32'h30000067;   // 84c jalr  zero, 0x300(zero)
   assign rom[20] = 32'h00000013;   // 850 nop
@@ -166,9 +167,11 @@ module o6_dm
     logic        tr, wr, pe;
     logic [15:0] rn;
     logic [2:0]  f3;
+    logic [11:0] sv;
     cm = dmi_wdata_i;
     sz = cm[22:20]; pe = cm[18]; tr = cm[17]; wr = cm[16]; rn = cm[15:0];
     f3 = (sz == 3'd3) ? 3'b011 : 3'b010;
+    sv = (rn[11:0] == CSR_DSCRATCH1) ? CSR_DSCRATCH0 : CSR_DSCRATCH1;
     for (int i = 0; i < 10; i++) c_prog[i] = NOP;
     c_ok = (cm[31:24] == 8'd0) && !cm[19] /*postincrement*/ && (!tr || sz == 3'd2 || sz == 3'd3);
     if (tr && c_ok) begin
@@ -179,16 +182,17 @@ module o6_dm
         // FPR (mstatus.FS 为 0 时会异常 -> cmderr = exception)
         c_prog[0] = wr ? i_load(rn[4:0], f3, A_DATA, 1'b1) : i_store(rn[4:0], f3, A_DATA, 1'b1);
       end else if (rn[15:12] == 4'h0) begin
-        // CSR：用 s0 中转，原值暂存 dscratch1
-        c_prog[0] = i_csrrw(5'd0, CSR_DSCRATCH1, 5'd8);
-        if (wr) begin
-          c_prog[1] = i_load(5'd8, f3, A_DATA, 1'b0);
-          c_prog[2] = i_csrrw(5'd0, rn[11:0], 5'd8);
+        // CSR：用 s0 中转，原值暂存 dscratch1 (访问 dscratch1 时用 dscratch0)
+        // 异常只能发生在 s0 改动之前，否则程序的 s0 就丢了：写之前先读一次；只读 CSR 直接写，必然异常
+        if (wr && rn[11:10] == 2'b11) begin
+          c_prog[0] = i_csrrw(5'd0, rn[11:0], 5'd8);
         end else begin
+          c_prog[0] = i_csrrw(5'd0, sv, 5'd8);
           c_prog[1] = i_csrrs(5'd8, rn[11:0], 5'd0);
-          c_prog[2] = i_store(5'd8, f3, A_DATA, 1'b0);
+          c_prog[2] = wr ? i_load(5'd8, f3, A_DATA, 1'b0) : i_store(5'd8, f3, A_DATA, 1'b0);
+          if (wr) c_prog[3] = i_csrrw(5'd0, rn[11:0], 5'd8);
+          c_prog[4] = i_csrrs(5'd8, sv, 5'd0);
         end
-        c_prog[3] = i_csrrs(5'd8, CSR_DSCRATCH1, 5'd0);
       end else begin
         c_ok = 1'b0;
       end
@@ -213,6 +217,10 @@ module o6_dm
       if (dmi_req_i) dmi_rdata_o <= rd_dmi;
       if (hart_unavail_i) havereset <= 1'b1;
 
+      // ---- 命令执行期间读 data / progbuf：cmderr = 1 (写在下面)
+      if (dmi_req_i && dmi_op_i == 2'd1 && busy && cmderr == 3'd0 &&
+          (dmi_addr_i == 7'h04 || dmi_addr_i == 7'h05 || (dmi_addr_i >= 7'h20 && dmi_addr_i < 7'h20 + 7'(NPB))))
+        cmderr <= 3'd1;
       // ---- DMI 写
       if (dmi_req_i && dmi_op_i == 2'd2) begin
         unique case (dmi_addr_i)
@@ -235,7 +243,8 @@ module o6_dm
               end
             end
           end
-          7'h16: cmderr <= cmderr & ~dmi_wdata_i[10:8];                   // W1C
+          7'h16: if (busy && cmderr == 3'd0) cmderr <= 3'd1;
+                 else cmderr <= cmderr & ~dmi_wdata_i[10:8];              // W1C
           7'h17: if (dmactive) begin
             if (busy) begin
               if (cmderr == 3'd0) cmderr <= 3'd1;
@@ -266,7 +275,7 @@ module o6_dm
           A_HALTED: begin        // 0x100 HALTED (低 4 字节) / 0x104 GOING (高 4 字节)
             if (mem_wmask_i[3:0] != 4'h0) begin
               halted <= 1'b1;
-              busy   <= 1'b0;                                              // 回到停机循环 = 命令完成
+              if (busy && !flag_go) busy <= 1'b0;                          // 回到停机循环 = 命令完成；go 还没取走时命令还没开始
             end
             if (mem_wmask_i[7:4] != 4'h0) flag_go <= 1'b0;
           end

@@ -810,7 +810,8 @@ module o6_lsu
       l1_pmok[k] = pm1[1];
       l1e[k]     = l1[k];
       if (!l1[k].rp && !l1[k].excp && !l1[k].tlbmiss &&
-          (!pmp_ok[k] || !pm1[1] || (l1[k].u.fu == FU_AMO && pm1[0])) &&
+          ((!pmp_ok[k] && !(dbg_mode_i && l1[k].pa[PA_W-1:12] == '0)) ||      // 调试模式下 PMP 不挡调试存储区
+           !pm1[1] || (l1[k].u.fu == FU_AMO && pm1[0])) &&
           (l1[k].u.fu == FU_LD || l1[k].u.fu == FU_ST || l1[k].u.fu == FU_AMO)) begin
         l1e[k].excp  = 1'b1;
         l1e[k].cause = (l1[k].u.fu == FU_LD || (l1[k].u.fu == FU_AMO && l1[k].u.op == AMO_LR)) ?

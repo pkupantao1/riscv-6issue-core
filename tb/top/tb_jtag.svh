@@ -1,7 +1,7 @@
 // tb_jtag.svh - JTAG 驱动与调试模块自检 (tb_top 内 include，SoC 模式，+dbgtest +nocosim)
 // 被测程序：verif/dbg/dbg_loop.S (a0 不断加 1 并写到 counter)
 // 流程：IDCODE / DTMCS -> dmactive -> 停机 -> 抽象命令读写 GPR/CSR -> progbuf -> 单步 -> 恢复 -> 再停机
-localparam int TCK_HALF = 10;     // TCK 半周期 (ns)；核时钟 1 ns
+int TCK_HALF = 10;                // TCK 半周期 (ns)；核时钟 1 ns；+tckhalf=N 可改
 
 task automatic jtag_clk(input bit tms, input bit tdi, output bit tdo);
   jtag_tms = tms; jtag_tdi = tdi;
@@ -99,10 +99,13 @@ task automatic wait_halted(output bit ok);
 endtask
 
 initial if ($test$plusargs("dbgtest")) begin
-  logic [63:0] o, a0, a0b, dpc0, dpc1, dcsr;
+  logic [63:0] o, a0, a0b, dpc0, dpc1, dcsr, s0;
   logic [31:0] v;
   logic [2:0]  e;
-  bit          ok;
+  logic [1:0]  st;
+  bit          ok, flg;
+  int          nbad, nflg;
+  void'($value$plusargs("tckhalf=%d", TCK_HALF));
   wait (rst_n);
   repeat (2000) @(posedge clk);                       // 先让程序跑起来
   jtag_reset();
@@ -116,6 +119,18 @@ initial if ($test$plusargs("dbgtest")) begin
   dbg_check(v[3:0] == 4'd2 && v[11] && !v[9], $sformatf("dmstatus = %08h (0.13，运行中)", v));
   dmi_r(7'h16, v);
   dbg_check(v[28:24] == 5'd8 && v[3:0] == 4'd2, $sformatf("abstractcs = %08h (progbuf 8, data 2)", v));
+
+  // 报忙 (op = 3) 的那次 DMI 访问不能执行：两次写 data0 之间不经过 Run-Test/Idle
+  for (int k = 0; k < 2; k++) begin
+    o = {23'b0, 7'h04, k ? 32'h5555_5555 : 32'h4444_4444, 2'd2};
+    jtag_clk(1, 0, ok); jtag_clk(0, 0, ok); jtag_clk(0, 0, ok);         // Select-DR, Capture-DR, Shift-DR
+    for (int i = 0; i < 41; i++) begin jtag_clk(i == 40, o[i], ok); if (i < 2) st[i] = ok; end
+    jtag_clk(1, 0, ok);                                                  // Update-DR
+  end
+  jtag_clk(0, 0, ok);
+  jtag_ir(5'h10); jtag_dr(32, 64'h1_0000, o);                            // dtmcs.dmireset
+  dmi_r(7'h04, v);
+  dbg_check(v == (st == 2'd3 ? 32'h4444_4444 : 32'h5555_5555), $sformatf("第二次写 data0 时 op = %0d，之后 data0 = %h", st, v));
 
   // 停机
   dmi_w(7'h10, 32'h8000_0001);
@@ -136,6 +151,21 @@ initial if ($test$plusargs("dbgtest")) begin
   reg_rd(16'h100a, o, e);
   dbg_check(e == 0 && o == 64'h1234_5678_9abc_def0, $sformatf("写/读 a0 = %h", o));
 
+  // 命令连续发出 (不重选 IR，不停顿)：交替读 s2 / s3，每条命令都要读到自己的寄存器
+  reg_wr(16'h1012, 64'h1111_1111, e);
+  reg_wr(16'h1013, 64'h2222_2222, e);
+  jtag_ir(5'h11);
+  nbad = 0; nflg = 0;
+  for (int i = 0; i < 32; i++) begin
+    jtag_dr(41, {23'b0, 7'h17, 32'h0022_1012 + 32'(i & 1), 2'd2}, o);   // command：读 32 位
+    jtag_dr(41, {23'b0, 7'h16, 32'b0, 2'd1}, o);                        // 读 abstractcs
+    jtag_dr(41, {23'b0, 7'h04, 32'b0, 2'd1}, o);                        // 移出 abstractcs，读 data0
+    flg = |o[14:10];                                                    // busy / cmderr
+    jtag_dr(41, 64'b0, o);                                              // 移出 data0
+    if (o[33:2] != (i[0] ? 32'h2222_2222 : 32'h1111_1111)) begin nbad++; if (flg) nflg++; end
+  end
+  dbg_check(nbad == 0, $sformatf("连续读寄存器 32 次：读错 %0d 次 (其中 busy / cmderr 有提示 %0d 次)", nbad, nflg));
+
   // 读 misa、写 mscratch (CSR 通路)
   reg_rd(16'h0301, o, e);
   dbg_check(e == 0 && o[63:62] == 2'b10 && o[8] /*I*/, $sformatf("misa = %h", o));
@@ -150,6 +180,27 @@ initial if ($test$plusargs("dbgtest")) begin
   reg_rd(16'h100a, o, e);
   dbg_check(e == 0 && o == 64'h1234_5678_9abc_def1, $sformatf("progbuf 执行后 a0 = %h", o));
 
+  // progbuf 执行得久：busy 要保持到命令结束。s2 减到 0 再写进 data0
+  reg_wr(16'h1012, 64'd2000, e);
+  dmi_w(7'h20, 32'hfff9_0913);                        // addi s2, s2, -1
+  dmi_w(7'h21, 32'hfe09_1ee3);                        // bnez s2, -4
+  dmi_w(7'h22, 32'h3d20_2023);                        // sw   s2, 0x3c0(zero)
+  dmi_w(7'h04, 32'hffff_ffff);
+  dmi_w(7'h17, (32'd1 << 18));
+  wait_abst(e);
+  dmi_r(7'h04, v);
+  dbg_check(e == 0 && v == 0, $sformatf("busy = 0 时 progbuf 已执行完：data0 = %h (期望 0)", v));
+  repeat (20000) @(posedge clk);                      // 没执行完时等它结束，不影响后面的检查
+
+  // 命令执行期间读 data0 -> cmderr = 1
+  reg_wr(16'h1012, 64'd2000, e);
+  dmi_w(7'h17, (32'd1 << 18));
+  dmi_r(7'h04, v);
+  wait_abst(e);
+  dbg_check(e == 3'd1, $sformatf("命令执行期间读 data0：cmderr = %0d (期望 1)", e));
+  dmi_w(7'h16, 32'h0000_0700);
+  repeat (20000) @(posedge clk);
+
   // 不支持的命令 -> cmderr = 2
   dmi_w(7'h17, 32'h0100_0000);
   dmi_r(7'h16, v);
@@ -160,6 +211,14 @@ initial if ($test$plusargs("dbgtest")) begin
   reg_rd(16'h0fff, o, e);
   dbg_check(e == 3'd3, $sformatf("非法 CSR 读 cmderr = %0d (期望 3)", e));
   dmi_w(7'h16, 32'h0000_0700);
+
+  // 写只读 CSR -> cmderr = 3，程序的 s0 不能变
+  reg_rd(16'h1008, s0, e);
+  reg_wr(16'h0f11, 64'h2222_3333_4444_5555, e);       // mvendorid
+  dmi_w(7'h16, 32'h0000_0700);
+  dbg_check(e == 3'd3, $sformatf("写只读 CSR cmderr = %0d (期望 3)", e));
+  reg_rd(16'h1008, o, e);
+  dbg_check(o == s0, $sformatf("写只读 CSR 失败后 s0：%h -> %h", s0, o));
 
   // 单步：dcsr.step = 1，resume -> 一条后再停
   reg_rd(16'h07b0, dcsr, e);
@@ -185,6 +244,12 @@ initial if ($test$plusargs("dbgtest")) begin
   dmi_w(7'h10, 32'h1);
   reg_rd(16'h100a, a0b, e);
   dbg_check(ok && a0b > a0, $sformatf("恢复后继续运行：a0 %h -> %h", a0, a0b));
+
+  // 锁定的 PMP 项盖住调试存储区 (0x000-0xFFF)：调试模式不受影响。锁定要到复位才解除，所以放在最后
+  reg_wr(16'h03b0, 64'h1ff, e);                       // pmpaddr0：NAPOT，4 KiB
+  reg_wr(16'h03a0, 64'h98, e);                        // pmpcfg0：L，NAPOT，无权限
+  reg_rd(16'h100a, o, e);
+  dbg_check(e == 0 && o == a0b, $sformatf("PMP 锁住 0x000-0xFFF 后读 a0 = %h，cmderr = %0d", o, e));
 
   if (dbg_err == 0) finish(1'b1, "调试模块自检");
   else              finish(1'b0, $sformatf("调试模块自检 %0d 项失败", dbg_err));
