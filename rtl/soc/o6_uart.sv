@@ -84,7 +84,7 @@ module o6_uart (
                 else begin r = ier; if (we_i) ier <= wbyte & 8'h0F; end
           3'd2: begin
                   r = iir;
-                  if (we_i && wbyte[1]) begin rx_h <= '0; rx_t <= '0; rxn = '0; end
+                  if (we_i && wbyte[1]) begin rx_h <= rx_t; rxn = '0; end      // 不动 rx_t：同一拍可能正好收完一个字符
                   if (we_i && wbyte[2]) begin tx_h <= tx_h; tx_t <= tx_h; txn = '0; end
                 end
           3'd3: begin r = lcr; if (we_i) lcr <= wbyte; end
@@ -97,8 +97,9 @@ module o6_uart (
       end
 
       // ---- 发送：每位 16 个子拍
+      //   只取本拍之前就在 FIFO 里的字符 (tx_n)：本拍写进来的 (txn) 下一拍才读得到
       if (!tbusy) begin
-        if (txn != 0) begin
+        if (tx_n != 0 && txn != 0) begin
           tsh <= {1'b1, txq[tx_h], 1'b0};
           tx_h <= tx_h + 1'b1; txn = txn - 1'b1;
           tbusy <= 1'b1; tbit <= '0; tsub <= '0; tdiv <= '0;

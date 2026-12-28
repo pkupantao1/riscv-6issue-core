@@ -19,6 +19,8 @@ for w in $WHAT; do
         echo "unit $1：$l $f" | tee -a $OUT
         echo "$l" | grep -q "：3 / 3" || bad=$((bad + 1))
       done
+      r=$(bash scripts/run_unit.sh uart 3 2>&1 | grep "种子通过")
+      echo "unit uart：$r" | tee -a $OUT; echo "$r" | grep -q "：3 / 3" || bad=$((bad + 1))
       r=$(TAG=c1 VDEFS="+define+O6_SQ_SIZE=8" bash scripts/run_unit.sh lsu_fwd 2 +vec=200000 2>&1 | grep "种子通过")
       echo "unit lsu_fwd (SQ 8)：$r" | tee -a $OUT; echo "$r" | grep -q "：2 / 2" || bad=$((bad + 1))
       # 向量 ALU 槽：组合 (行为乘法器) 与 4 级流水 + DesignWare 仿真模型 (综合用的分段乘法器 / 华莱士树)，各对原写法锁步

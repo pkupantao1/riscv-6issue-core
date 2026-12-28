@@ -10,6 +10,7 @@ case $N in
   freelist) DUT="rtl/backend/o6_freelist.sv"; TOP=tb_freelist; HIER="tb_freelist.u256.dut tb_freelist.u192.dut" ;;
   iq)       DUT="rtl/common/o6_prio_enc.sv rtl/backend/o6_iq.sv"; TOP=tb_iq; HIER="tb_iq.u2.dut tb_iq.u1.dut" ;;
   lsu_fwd)  DUT="rtl/lsu/o6_sq_fwd.sv"; TOP=tb_lsu_fwd; HIER="tb_lsu_fwd.dut" ;;
+  uart)     DUT="rtl/soc/o6_uart.sv"; TOP=tb_uart; HIER="tb_uart.dut" ;;
   rob)      DUT="rtl/backend/o6_rob.sv"; TOP=tb_rob; HIER="tb_rob.dut" ;;
   mmu)      DUT="rtl/mmu/o6_pmp.sv rtl/mmu/o6_ptw.sv rtl/mmu/o6_tlb.sv"; TOP=tb_mmu; HIER="tb_mmu.u_ptw tb_mmu.u_itlb tb_mmu.u_dtlb" ;;
   dcache)   DUT="rtl/common/o6_mbist.sv rtl/common/o6_sram_sp.sv rtl/cache/o6_dcache.sv"; TOP=tb_dcache; HIER="tb_dcache.dut"; EXCL="o6_sram_sp" ;;
