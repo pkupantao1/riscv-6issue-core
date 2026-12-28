@@ -40,6 +40,7 @@ module o6_int_exu
   output preg_t               fprf_raddr_o,
   input  wire  [63:0]         fprf_rdata_i,
   input  wire                 vecu_idle_i,         // 向量单元空闲 (标量 CSR 指令等它：fflags / FS 由 VECU 迟到地更新)
+  input  wire                 sq_drained_i,        // 已提交的 store 全部写完 (MMIO store 已应答)：前驱集合含 O 的 FENCE 等它
 
   // 写回寄存器 (旁路源)：W0..W6
   input  var wb_t [N_IWB-1:0] wb_i,          // 全部 7 个 (W4/W5 来自 LSU，W0-3/W6 来自本模块的输出回环)
@@ -528,7 +529,11 @@ module o6_int_exu
   // f2i_valid_i 蕴含 f2i_occ_i，w6_take_div 蕴含 w6_sel_div，有效时选择与原来相同
   wire   w6_sel_div  = div_done && !f2i_occ_i;
   assign w6_take_div = div_v && !f2i_occ_i;
-  assign w6_take_csr = csr_hold && !f2i_occ_i && !div_done;
+  // FENCE 的前驱集合含 O (设备写) 时，更老的 store 都写完才算完成：它后面的 CSR 读和中断接受都算设备输入 (Zicsr：CSR Access Ordering)，
+  //   否则中断处理里 sw 清中断、FENCE、mret 之后，同一个中断会再进一次。
+  //   只看 PO：fence w,o / rw,rw / tso 和 pause 不等 (store 之间由 SQ 保序，MMIO load 自己等 SQ 排空)
+  wire   fence_wait  = csr_hu.op == SYS_FENCE && csr_hu.raw[26] && !sq_drained_i;
+  assign w6_take_csr = csr_hold && !fence_wait && !f2i_occ_i && !div_done;
   assign vec_dir     = vec_now && (vec_uc.rd_class != RC_FP || vec_excp_i) && !f2i_occ_i && !div_done && !csr_hold;
   assign w6_take_vec = vec_dir || (vec_hold && (!vec_fp || vec_hx) && !f2i_occ_i && !div_done && !csr_hold);
   // W6 用的向量结果：直接完成取当拍应答，否则取保持的

@@ -893,7 +893,7 @@ module o6_core
     .clk_i, .rst_ni, .flush_i(flush), .ld_fail_i(ld_fail), .ld_fail_q_i(ld_fail_q),
     .iss_valid_i({iss_vc, iss_vb, iss_va}), .iss_uop_i({iss_uc, iss_ub, iss_ua}), .fu_ok_o(fu_ok_int), .fu_ok_nx_o(fu_ok_nx_int),
     .prf_raddr_o(exu_ra), .prf_rdata_i(exu_rd),
-    .fprf_raddr_o(xfp_ra), .fprf_rdata_i(xfp_rd), .vecu_idle_i(vecu_idle),
+    .fprf_raddr_o(xfp_ra), .fprf_rdata_i(xfp_rd), .vecu_idle_i(vecu_idle), .sq_drained_i(sq_drained),
     .wb_i(iwb), .wb_p_o(exu_wb), .wb_w6_o(exu_w6), .wb_pn_o(exu_wb_pn), .wb_pn_i(iwb_pn),
     .wake_mul_o(wake_mul), .wake_mul1_o(wake_mul1), .wake_w6_o(wake_w6),
     .cmpl_p_o(exu_cmpl), .cmpl_w6_o(w6_cmpl),

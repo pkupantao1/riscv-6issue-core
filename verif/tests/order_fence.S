@@ -5,10 +5,16 @@
 #      sq_head != sq_cmt，排空判断本来就是假)；先做一次 MMIO 读等 SQ 排空，再 sd / ld 背靠背
 #   变异 M01 (撤销 #27 修复) 上：1) 2) 通过、3) 失败 —— 堵住 SQ 反而把窗口藏起来了
 #   Spike 的 MMIO 读值由 DUT 注入，对拍查不出 2)；这里由程序自己判
+#   4) FENCE 之后的 CSR 读：先堵 SQ，写 CLINT 清 msip，fence 后读 mip，MSIP 必须已经是 0 (FENCE 把 CSR 读算作设备输入)
+#   5) FENCE 之后的中断接受 (隐式读 mip)：中断处理里同样清 msip、fence、mret，同一个中断不许再进一次
+    .equ  MSIP,     0x02000000
     .equ  MTIMECMP, 0x02004000
     .section .text.init
     .globl _start
 _start:
+    la    t0, m_trap
+    csrw  mtvec, t0
+    csrsi mie, 8                   # MSIE (mstatus.MIE 只在 5) 里开)
     li    s0, 1                    # k
     li    s1, 65
     li    s2, 0                    # clog 调用计数
@@ -40,6 +46,24 @@ loop:
     sd    t1, 0(t0)
     ld    t2, 0(t0)
     bne   t1, t2, fail
+    # 4) 清 msip、fence 后读 mip
+    li    t5, MSIP
+    li    t1, 1
+    sw    t1, 0(t5)
+    lw    t1, 0(t5)                # 读回：msip 已经是 1
+    call  clog
+    sw    zero, 0(t5)
+    fence iorw, iorw
+    csrr  t1, mip
+    bnez  t1, fail
+    # 5) 中断处理里清 msip、fence、mret
+    li    s3, 0                    # 进入处理程序的次数
+    li    t1, 1
+    sw    t1, 0(t5)
+    lw    t1, 0(t5)
+    csrsi mstatus, 8
+1:  beqz  s3, 1b                   # 中断在这里进来
+    csrci mstatus, 8
     addi  s0, s0, 1
     bne   s0, s1, loop
     li    t0, MTIMECMP             # 恢复成最大值 (定时器中断不会被误触发)
@@ -47,7 +71,18 @@ loop:
     sd    t1, 0(t0)
     j     pass
 
-# 向 8 个不同的 64 B 行各写一次：每次调用换一组 (s2 计数，256 组 x 512 B = 128 KB > D$ 64 KB，128 次调用全是冷缺失)
+    .align 2
+m_trap:                            # 只会有 5) 的软件中断
+    csrr  t1, mcause
+    bgez  t1, fail
+    bnez  s3, fail                 # 同一个中断又进来一次
+    addi  s3, s3, 1
+    call  clog
+    sw    zero, 0(t5)
+    fence iorw, iorw
+    mret
+
+# 向 8 个不同的 64 B 行各写一次：每次调用换一组 (s2 计数，256 组 x 512 B = 128 KB > D$ 64 KB，256 次调用全是冷缺失)
 clog:
     la    t3, cbuf
     andi  t4, s2, 255
