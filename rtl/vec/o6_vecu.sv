@@ -1330,7 +1330,9 @@ module o6_vecu
     //   连续几条点积 (vd 相邻) 被误判为相关，每条要等上一条走完运算流水 (fp8dot 每条 31 拍里约 14 拍空泡)
     sc = (d.k == K_DOT) || (d.k == K_RED) || (d.k == K_FRED);
     m = rgm(d.vs2, (d.k == K_VIOTA) ? 1 : rspan(p.s2w)) | rgm(d.vd, sc ? 1 : rspan(p.dw));   // vd：乘加读旧值
-    if (d.src == 2'd0) m = m | rgm(d.vs1, (d.k == K_RED || d.k == K_FRED) ? 1 : rspan(sew));
+    // vs1：vrgatherei16 的下标 EEW 总是 16 (SEW = 8 时下标组是数据组的两倍)，其余按 SEW
+    if (d.src == 2'd0) m = m | rgm(d.vs1, (d.k == K_RED || d.k == K_FRED) ? 1 :
+                                         rspan((d.k == K_PERM && d.op == P_GATH16) ? 2'd1 : sew));
     if (!d.vm || d.cin) m[0] = 1'b1;                                        // v0：掩码 / 进位
     return m;
   endfunction
